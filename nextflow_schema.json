@@ -1,0 +1,285 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://raw.githubusercontent.com/sjoclaudi/ttf-generichness/main/nextflow_schema.json",
+    "title": "ttf-generichness pipeline parameters",
+    "description": "Microbial gene richness against the IGC catalog for TreeTopFlow. Research use only. Not for clinical or diagnostic use.",
+    "type": "object",
+    "$defs": {
+        "input_output_options": {
+            "title": "Input/output options",
+            "type": "object",
+            "fa_icon": "fas fa-terminal",
+            "description": "Define where the pipeline should find input data and save output files.",
+            "required": ["outdir"],
+            "properties": {
+                "input": {
+                    "type": "string",
+                    "format": "file-path",
+                    "mimetype": "text/csv",
+                    "schema": "assets/schema_input.json",
+                    "description": "Path to comma-separated samplesheet with columns sample,fastq_1,fastq_2. TreeTopFlow writes this file. FASTQ columns are URI strings (s3://, https://, or local paths).",
+                    "help_text": "Header must be sample,fastq_1,fastq_2. Omit fastq_2 or leave it empty for single-end libraries.",
+                    "fa_icon": "fas fa-file-csv"
+                },
+                "outdir": {
+                    "type": "string",
+                    "format": "directory-path",
+                    "description": "The output directory where results will be saved. You can use an S3 path with the awsbatch profile. The pipeline writes only under outdir.",
+                    "fa_icon": "fas fa-folder-open"
+                }
+            }
+        },
+        "reference_options": {
+            "title": "Reference indexes",
+            "type": "object",
+            "fa_icon": "fas fa-database",
+            "description": "Host and IGC indexes. Production IGC indexes come from ttf-index and are not built here.",
+            "properties": {
+                "aligner": {
+                    "type": "string",
+                    "default": "bowtie2",
+                    "enum": ["bowtie2", "bwa"],
+                    "description": "IGC aligner. Default bowtie2 uses the prebuilt IGC .bt2l index from ttf-index (a substitute for the paper's BWA). bwa is the paper-faithful BWA-MEM mode.",
+                    "fa_icon": "fas fa-align-left"
+                },
+                "host_bwa_index": {
+                    "type": "string",
+                    "default": null,
+                    "description": "Prebuilt BWA human index directory or tarball (.tar/.tar.gz). Host removal always uses BWA-MEM (paper-faithful), even when IGC mapping uses Bowtie2. Used unless --skip_host_removal.",
+                    "fa_icon": "fas fa-folder"
+                },
+                "host_fasta": {
+                    "type": "string",
+                    "default": null,
+                    "description": "Optional human FASTA used to build a BWA host index when --host_bwa_index is absent. Fine for tests; production should pass a prebuilt index.",
+                    "fa_icon": "fas fa-dna"
+                },
+                "skip_host_removal": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Skip BWA host mapping and unique-human filtering.",
+                    "fa_icon": "fas fa-forward"
+                },
+                "igc_bwa_index": {
+                    "type": "string",
+                    "default": null,
+                    "description": "Prebuilt BWA IGC index directory or tarball from ttf-index (bwa/<id>.*). Required when --aligner bwa unless --igc_fasta is set for a test build.",
+                    "fa_icon": "fas fa-folder"
+                },
+                "igc_bowtie2_index": {
+                    "type": "string",
+                    "default": null,
+                    "description": "Prebuilt Bowtie2 IGC index directory or tarball from ttf-index (bowtie2/<id>.*.bt2 or *.bt2l). Required when --aligner bowtie2 unless --igc_fasta is set for a test build.",
+                    "fa_icon": "fas fa-folder"
+                },
+                "igc_fasta": {
+                    "type": "string",
+                    "default": null,
+                    "description": "Optional IGC FASTA used only to build a tiny test index. Production must not build the IGC catalog in this pipeline.",
+                    "fa_icon": "fas fa-dna"
+                },
+                "bwa_algorithm": {
+                    "type": "string",
+                    "default": "bwtsw",
+                    "enum": ["bwtsw", "is"],
+                    "description": "bwa index -a algorithm when building an index from FASTA. Production human genomes use bwtsw; the test profile uses is.",
+                    "fa_icon": "fas fa-cogs"
+                },
+                "bowtie2_large_index": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Force bowtie2-build --large-index (*.bt2l) when building a test IGC index.",
+                    "fa_icon": "fas fa-expand"
+                }
+            }
+        },
+        "qc_options": {
+            "title": "Quality control",
+            "type": "object",
+            "fa_icon": "fas fa-cut",
+            "description": "Trimmomatic settings matching Guillén et al. 2019. Adapter clipping is off by default.",
+            "properties": {
+                "trim_leading": {
+                    "type": "integer",
+                    "default": 30,
+                    "description": "Trimmomatic LEADING quality (paper: 30)."
+                },
+                "trim_trailing": {
+                    "type": "integer",
+                    "default": 30,
+                    "description": "Trimmomatic TRAILING quality (paper: 30)."
+                },
+                "trim_window_size": {
+                    "type": "integer",
+                    "default": 30,
+                    "description": "Trimmomatic SLIDINGWINDOW size (paper: 30)."
+                },
+                "trim_window_quality": {
+                    "type": "integer",
+                    "default": 20,
+                    "description": "Trimmomatic SLIDINGWINDOW mean quality (paper: 20)."
+                },
+                "trim_minlen": {
+                    "type": "integer",
+                    "default": 75,
+                    "description": "Trimmomatic MINLEN (paper: 75)."
+                },
+                "adapter_fasta": {
+                    "type": "string",
+                    "default": null,
+                    "description": "Optional adapter FASTA for ILLUMINACLIP. Null/unset disables adapter clipping (default, paper)."
+                },
+                "illuminaclip": {
+                    "type": "string",
+                    "default": "2:30:10",
+                    "description": "ILLUMINACLIP seed:palindrome:simple settings used only when --adapter_fasta is set."
+                }
+            }
+        },
+        "richness_options": {
+            "title": "Mapping, counting, and richness",
+            "type": "object",
+            "fa_icon": "fas fa-chart-bar",
+            "description": "Unique IGC alignments, downsampling, and LGC/HGC cutoff.",
+            "properties": {
+                "min_mapq": {
+                    "type": "integer",
+                    "default": 20,
+                    "description": "Minimum MAPQ for unique IGC alignments (paper: Q20, i.e. MAPQ >= 20). Host unique-human discard uses MAPQ > this value."
+                },
+                "count_unit": {
+                    "type": "string",
+                    "default": "fragment",
+                    "enum": ["fragment", "read"],
+                    "description": "Downsampling unit. fragment (default) = one per read pair (QNAME); read = one per mate. Paper text counted 'sequences'."
+                },
+                "downsample_depth": {
+                    "type": "integer",
+                    "default": 10000000,
+                    "description": "Exact number of aligned units to draw (paper: 10 million)."
+                },
+                "extra_depths": {
+                    "type": "string",
+                    "default": "1000000",
+                    "description": "Comma-separated extra depths from the same seeded draw (paper QC: 1 million vs 10 million)."
+                },
+                "seed": {
+                    "type": "integer",
+                    "default": 42,
+                    "description": "RNG seed for the single downsampling permutation."
+                },
+                "keep_below_depth": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "If false, samples with fewer aligned units than downsample_depth are excluded from the cutoff. If true they are kept and flagged below_depth."
+                },
+                "min_reads_per_gene": {
+                    "type": "integer",
+                    "default": 1,
+                    "description": "Minimum retained units mapping to a gene for that gene to be present (paper: 1)."
+                },
+                "min_samples_for_cutoff": {
+                    "type": "integer",
+                    "default": 10,
+                    "description": "Minimum eligible samples required before estimating an LGC/HGC density cutoff."
+                },
+                "richness_threshold": {
+                    "type": ["number", "null"],
+                    "default": null,
+                    "description": "Optional user LGC/HGC threshold. Overrides KDE detection when set. Do not reuse 621808 from the 2019 cohort."
+                }
+            }
+        },
+        "generic_options": {
+            "title": "Generic options",
+            "type": "object",
+            "fa_icon": "fas fa-file-import",
+            "description": "Less common options that typically do not need to change.",
+            "properties": {
+                "help": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Display help text.",
+                    "fa_icon": "fas fa-question-circle",
+                    "hidden": true
+                },
+                "publish_dir_mode": {
+                    "type": "string",
+                    "default": "copy",
+                    "description": "Method used to save pipeline results to output directory.",
+                    "fa_icon": "fas fa-copy",
+                    "enum": ["symlink", "rellink", "link", "copy", "copyNoFollow", "move"],
+                    "hidden": true
+                },
+                "monochrome_logs": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Do not use coloured log outputs.",
+                    "fa_icon": "fas fa-palette",
+                    "hidden": true
+                },
+                "multiqc_title": {
+                    "type": "string",
+                    "default": null,
+                    "description": "Optional MultiQC report title.",
+                    "hidden": true
+                },
+                "multiqc_config": {
+                    "type": "string",
+                    "default": null,
+                    "description": "Optional extra MultiQC YAML config (unused unless wired by the operator).",
+                    "hidden": true
+                },
+                "max_cpus": {
+                    "type": "integer",
+                    "default": 8,
+                    "description": "Maximum number of CPUs that can be requested for any single job. Mapping uses up to 8.",
+                    "fa_icon": "fas fa-microchip",
+                    "hidden": true
+                },
+                "max_memory": {
+                    "type": "string",
+                    "default": "32.GB",
+                    "description": "Maximum memory that can be requested for any single job. Mapping uses up to 32 GB.",
+                    "fa_icon": "fas fa-memory",
+                    "hidden": true
+                },
+                "max_time": {
+                    "type": "string",
+                    "default": "12.h",
+                    "description": "Maximum time that can be requested for any single job. Mapping uses up to 12 h.",
+                    "fa_icon": "far fa-clock",
+                    "hidden": true
+                },
+                "aws_queue": {
+                    "type": "string",
+                    "default": null,
+                    "description": "Optional AWS Batch queue. TreeTopFlow workers set process.queue via -c; leave unset unless running awsbatch directly.",
+                    "fa_icon": "fab fa-aws",
+                    "hidden": true
+                },
+                "aws_region": {
+                    "type": "string",
+                    "default": null,
+                    "description": "Optional AWS region override for the awsbatch profile.",
+                    "fa_icon": "fab fa-aws",
+                    "hidden": true
+                },
+                "aws_cli_path": {
+                    "type": "string",
+                    "default": null,
+                    "description": "Optional AWS CLI path for the awsbatch profile.",
+                    "fa_icon": "fab fa-aws",
+                    "hidden": true
+                }
+            }
+        }
+    },
+    "allOf": [
+        { "$ref": "#/$defs/input_output_options" },
+        { "$ref": "#/$defs/reference_options" },
+        { "$ref": "#/$defs/qc_options" },
+        { "$ref": "#/$defs/richness_options" },
+        { "$ref": "#/$defs/generic_options" }
+    ]
+}

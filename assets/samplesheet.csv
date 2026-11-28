@@ -1,0 +1,4 @@
+sample,fastq_1,fastq_2
+sampleA,s3://bucket/reads/sampleA_R1.fastq.gz,s3://bucket/reads/sampleA_R2.fastq.gz
+sampleB,s3://bucket/reads/sampleB_R1.fastq.gz,s3://bucket/reads/sampleB_R2.fastq.gz
+sampleSE,s3://bucket/reads/sampleSE.fastq.gz,

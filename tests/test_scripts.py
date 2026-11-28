@@ -1,0 +1,432 @@
+#!/usr/bin/env python3
+"""Unit tests for ttf-generichness helper scripts and JSON schemas."""
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import random
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+BIN = ROOT / "bin"
+
+
+def load_module(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+CUTOFF = load_module("estimate_cutoff", BIN / "estimate_cutoff.py")
+COUNT = load_module("downsample_and_count", BIN / "downsample_and_count.py")
+
+
+class CutoffTests(unittest.TestCase):
+    def test_bimodal_finds_valley_between_modes(self) -> None:
+        rng = random.Random(0)
+        low = [rng.gauss(200_000, 8_000) for _ in range(40)]
+        high = [rng.gauss(800_000, 8_000) for _ in range(40)]
+        values = low + high
+        result = CUTOFF.find_bimodal_threshold(values)
+        self.assertEqual(result["status"], "bimodal")
+        self.assertGreaterEqual(result["n_modes"], 2)
+        self.assertIsNotNone(result["threshold"])
+        self.assertGreater(result["threshold"], 300_000)
+        self.assertLess(result["threshold"], 700_000)
+
+    def test_unimodal_is_not_bimodal(self) -> None:
+        rng = random.Random(1)
+        values = [rng.gauss(500_000, 12_000) for _ in range(50)]
+        result = CUTOFF.find_bimodal_threshold(values)
+        self.assertEqual(result["status"], "not_bimodal")
+        self.assertIsNone(result["threshold"])
+
+    def test_cli_labels_lgc_hgc_and_override(self) -> None:
+        tmp = Path(tempfile.mkdtemp(prefix="ttf-gr-cutoff-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        stats = []
+        for i, richness in enumerate([100, 110, 120, 130, 900, 910, 920, 930, 940, 950]):
+            path = tmp / f"s{i}.json"
+            path.write_text(
+                json.dumps(
+                    {
+                        "sample": f"s{i}",
+                        "input_reads": 100,
+                        "post_qc": 90,
+                        "post_host": 80,
+                        "aligned": 70,
+                        "mapped_frac": 0.8,
+                        "below_depth": False,
+                        "richness": {"50": richness, "20": richness // 2},
+                    }
+                )
+            )
+            stats.append(path)
+        out_tsv = tmp / "gene_richness.tsv"
+        out_json = tmp / "threshold.json"
+        cmd = [
+            sys.executable,
+            str(BIN / "estimate_cutoff.py"),
+            "--stats",
+            *[str(p) for p in stats],
+            "--downsample-depth",
+            "50",
+            "--min-samples",
+            "10",
+            "--out-tsv",
+            str(out_tsv),
+            "--out-json",
+            str(out_json),
+            "--out-png",
+            str(tmp / "d.png"),
+            "--out-svg",
+            str(tmp / "d.svg"),
+            "--out-mqc",
+            str(tmp / "mqc.tsv"),
+        ]
+        subprocess.check_call(cmd)
+        payload = json.loads(out_json.read_text())
+        self.assertEqual(payload["status"], "bimodal")
+        self.assertTrue(tmp.joinpath("d.svg").exists())
+        table = out_tsv.read_text().splitlines()
+        self.assertIn("class", table[0])
+        classes = [line.split("\t")[-1] for line in table[1:]]
+        self.assertIn("LGC", classes)
+        self.assertIn("HGC", classes)
+
+        out_json2 = tmp / "threshold_user.json"
+        subprocess.check_call(
+            cmd
+            + [
+                "--richness-threshold",
+                "500",
+                "--out-json",
+                str(out_json2),
+                "--out-tsv",
+                str(tmp / "t2.tsv"),
+            ]
+        )
+        payload2 = json.loads(out_json2.read_text())
+        self.assertEqual(payload2["status"], "user_threshold")
+        self.assertEqual(payload2["threshold"], 500)
+
+    def test_unimodal_cli_leaves_class_empty(self) -> None:
+        tmp = Path(tempfile.mkdtemp(prefix="ttf-gr-uni-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        stats = []
+        rng = random.Random(2)
+        for i in range(40):
+            path = tmp / f"s{i}.json"
+            path.write_text(
+                json.dumps(
+                    {
+                        "sample": f"s{i}",
+                        "input_reads": 10,
+                        "post_qc": 10,
+                        "post_host": 10,
+                        "aligned": 10,
+                        "mapped_frac": 1.0,
+                        "below_depth": False,
+                        "richness": {"50": int(rng.gauss(500, 15))},
+                    }
+                )
+            )
+            stats.append(path)
+        out_json = tmp / "threshold.json"
+        subprocess.check_call(
+            [
+                sys.executable,
+                str(BIN / "estimate_cutoff.py"),
+                "--stats",
+                *[str(p) for p in stats],
+                "--downsample-depth",
+                "50",
+                "--min-samples",
+                "10",
+                "--out-tsv",
+                str(tmp / "gene_richness.tsv"),
+                "--out-json",
+                str(out_json),
+                "--out-png",
+                str(tmp / "d.png"),
+                "--out-svg",
+                str(tmp / "d.svg"),
+            ]
+        )
+        payload = json.loads(out_json.read_text())
+        self.assertEqual(payload["status"], "not_bimodal")
+        self.assertIsNone(payload["threshold"])
+        classes = [line.split("\t")[-1] for line in (tmp / "gene_richness.tsv").read_text().splitlines()[1:]]
+        self.assertTrue(all(c == "" for c in classes))
+
+
+class CountDownsampleTests(unittest.TestCase):
+    def _sam(self, path: Path) -> None:
+        lines = [
+            "@HD\tVN:1.6\tSO:unsorted",
+            "@SQ\tSN:geneA\tLN:100",
+            "@SQ\tSN:geneB\tLN:200",
+            "@SQ\tSN:geneC\tLN:50",
+        ]
+        # 6 fragments: 4 to geneA (PE both mates), 1 to geneB, 1 split A/B
+        for i in range(4):
+            q = f"fragA{i}"
+            lines.append(f"{q}\t99\tgeneA\t1\t30\t10M\t=\t50\t60\tACGTACGTAC\tIIIIIIIIII")
+            lines.append(f"{q}\t147\tgeneA\t50\t30\t10M\t=\t1\t-60\tACGTACGTAC\tIIIIIIIIII")
+        lines.append("fragB0\t99\tgeneB\t1\t40\t10M\t=\t50\t60\tACGTACGTAC\tIIIIIIIIII")
+        lines.append("fragB0\t147\tgeneB\t50\t40\t10M\t=\t1\t-60\tACGTACGTAC\tIIIIIIIIII")
+        lines.append("fragAB\t99\tgeneA\t1\t25\t10M\t=\t50\t60\tACGTACGTAC\tIIIIIIIIII")
+        lines.append("fragAB\t147\tgeneB\t50\t25\t10M\t=\t1\t-60\tACGTACGTAC\tIIIIIIIIII")
+        # secondary / low MAPQ / unmapped must be ignored
+        lines.append("fragA0\t256\tgeneC\t1\t60\t10M\t*\t0\t0\tACGTACGTAC\tIIIIIIIIII")
+        lines.append("lowq\t0\tgeneC\t1\t5\t10M\t*\t0\t0\tACGTACGTAC\tIIIIIIIIII")
+        lines.append("unmapped\t4\t*\t0\t0\t*\t*\t0\t0\tACGTACGTAC\tIIIIIIIIII")
+        path.write_text("\n".join(lines) + "\n")
+
+    def _run(self, tmp: Path, extra: list[str], seed: int = 42) -> dict:
+        sam = tmp / "hits.sam"
+        self._sam(sam)
+        stats_json = tmp / f"stats_{seed}.json"
+        cmd = [
+            sys.executable,
+            str(BIN / "downsample_and_count.py"),
+            "--sam",
+            str(sam),
+            "--sample",
+            "s1",
+            "--min-mapq",
+            "20",
+            "--count-unit",
+            "fragment",
+            "--downsample-depth",
+            "4",
+            "--extra-depths",
+            "2",
+            "--seed",
+            str(seed),
+            "--min-reads-per-gene",
+            "1",
+            "--input-reads",
+            "20",
+            "--post-qc",
+            "18",
+            "--post-host",
+            "16",
+            "--gene-counts",
+            str(tmp / f"genes_{seed}.tsv.gz"),
+            "--stats-tsv",
+            str(tmp / f"stats_{seed}.tsv"),
+            "--stats-json",
+            str(stats_json),
+            *extra,
+        ]
+        subprocess.check_call(cmd)
+        return json.loads(stats_json.read_text())
+
+    def test_seed_is_deterministic_and_extra_depth_nested(self) -> None:
+        tmp = Path(tempfile.mkdtemp(prefix="ttf-gr-count-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        a = self._run(tmp, [], seed=42)
+        b = self._run(tmp, [], seed=42)
+        self.assertEqual(a["richness"], b["richness"])
+        self.assertEqual(a["aligned"], 6)
+        self.assertFalse(a["below_depth"])
+        self.assertIn("4", a["richness"])
+        self.assertIn("2", a["richness"])
+        self.assertGreaterEqual(a["richness"]["4"], a["richness"]["2"])
+        other = self._run(tmp, [], seed=99)
+        # Different seed may or may not change richness on this tiny set; aligned stays 6.
+        self.assertEqual(other["aligned"], 6)
+
+    def test_below_depth_flag(self) -> None:
+        tmp = Path(tempfile.mkdtemp(prefix="ttf-gr-below-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        sam = tmp / "hits.sam"
+        self._sam(sam)
+        stats_json = tmp / "stats.json"
+        subprocess.check_call(
+            [
+                sys.executable,
+                str(BIN / "downsample_and_count.py"),
+                "--sam",
+                str(sam),
+                "--sample",
+                "s1",
+                "--downsample-depth",
+                "100",
+                "--extra-depths",
+                "2",
+                "--seed",
+                "42",
+                "--gene-counts",
+                str(tmp / "genes.tsv.gz"),
+                "--stats-tsv",
+                str(tmp / "stats.tsv"),
+                "--stats-json",
+                str(stats_json),
+            ]
+        )
+        payload = json.loads(stats_json.read_text())
+        self.assertTrue(payload["below_depth"])
+        self.assertEqual(payload["aligned"], 6)
+
+    def test_read_unit_counts_mates_separately(self) -> None:
+        tmp = Path(tempfile.mkdtemp(prefix="ttf-gr-read-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        payload = self._run(tmp, ["--count-unit", "read"], seed=1)
+        self.assertEqual(payload["count_unit"], "read")
+        self.assertEqual(payload["aligned"], 12)
+
+    def test_relative_abundance_sums_to_one(self) -> None:
+        tmp = Path(tempfile.mkdtemp(prefix="ttf-gr-abund-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        self._run(tmp, [], seed=42)
+        import gzip
+
+        rows = []
+        with gzip.open(tmp / "genes_42.tsv.gz", "rt") as handle:
+            header = handle.readline()
+            self.assertIn("rel_abundance", header)
+            for line in handle:
+                rows.append(line.rstrip().split("\t"))
+        total = sum(float(r[4]) for r in rows)
+        self.assertAlmostEqual(total, 1.0, places=6)
+
+    def test_count_fastq(self) -> None:
+        tmp = Path(tempfile.mkdtemp(prefix="ttf-gr-fq-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        fq = tmp / "s.fastq"
+        fq.write_text("@a\nACGT\n+\nIIII\n@b\nGG\n+\nII\n")
+        out = tmp / "n.txt"
+        subprocess.check_call(
+            [sys.executable, str(BIN / "count_fastq.py"), str(fq), "--out", str(out)]
+        )
+        self.assertEqual(out.read_text().strip(), "2")
+
+
+class SchemaTests(unittest.TestCase):
+    def test_schemas_are_valid_json_schema(self) -> None:
+        try:
+            from jsonschema.validators import validator_for
+        except ImportError as exc:  # pragma: no cover
+            self.skipTest(f"jsonschema is not installed: {exc}")
+
+        for rel in ("nextflow_schema.json", "assets/schema_input.json"):
+            path = ROOT / rel
+            with path.open() as handle:
+                schema = json.load(handle)
+            validator_for(schema).check_schema(schema)
+            self.assertIn("$schema", schema)
+            self.assertEqual(schema["type"] in {"object", "array"}, True)
+
+    def test_input_schema_is_fastq_contract(self) -> None:
+        schema = json.loads((ROOT / "assets" / "schema_input.json").read_text())
+        props = schema["items"]["properties"]
+        self.assertEqual(set(props), {"sample", "fastq_1", "fastq_2"})
+        self.assertEqual(props["sample"]["pattern"], "^[A-Za-z0-9._-]{1,100}$")
+        self.assertEqual(props["sample"]["meta"], ["id"])
+        self.assertIn("fastq|fq", props["fastq_1"]["pattern"])
+        self.assertNotEqual(props["fastq_1"].get("format"), "file-path")
+        self.assertNotIn("fastq_2", schema["items"]["required"])
+
+    def test_nextflow_schema_exposes_required_params(self) -> None:
+        schema = json.loads((ROOT / "nextflow_schema.json").read_text())
+        defs = schema.get("$defs") or schema.get("definitions")
+        self.assertIsNotNone(defs)
+        props = {}
+        for group in defs.values():
+            props.update(group.get("properties", {}))
+        for key in [
+            "input",
+            "outdir",
+            "aligner",
+            "host_bwa_index",
+            "host_fasta",
+            "skip_host_removal",
+            "igc_bwa_index",
+            "igc_bowtie2_index",
+            "igc_fasta",
+            "trim_leading",
+            "trim_trailing",
+            "trim_window_size",
+            "trim_window_quality",
+            "trim_minlen",
+            "adapter_fasta",
+            "min_mapq",
+            "count_unit",
+            "downsample_depth",
+            "extra_depths",
+            "seed",
+            "keep_below_depth",
+            "min_reads_per_gene",
+            "min_samples_for_cutoff",
+            "richness_threshold",
+        ]:
+            self.assertIn(key, props)
+        self.assertEqual(props["aligner"]["default"], "bowtie2")
+        self.assertEqual(props["downsample_depth"]["default"], 10000000)
+        self.assertEqual(props["count_unit"]["default"], "fragment")
+        self.assertEqual(props["trim_leading"]["default"], 30)
+        self.assertEqual(props["min_mapq"]["default"], 20)
+        self.assertFalse(props["keep_below_depth"]["default"])
+        self.assertEqual(props["input"].get("schema"), "assets/schema_input.json")
+        self.assertIn("outdir", defs["input_output_options"]["required"])
+        self.assertNotIn("input", defs["input_output_options"]["required"])
+
+    def test_nextflow_config_manifest_and_test_profile(self) -> None:
+        config = (ROOT / "nextflow.config").read_text()
+        self.assertIn("name            = 'ttf-generichness'", config)
+        self.assertIn("version         = '0.1.0'", config)
+        self.assertIn("aligner                    = 'bowtie2'", config)
+        self.assertIn("nf-schema@", config)
+        self.assertIn("max_cpus                   = 8", config)
+        self.assertIn("max_memory                 = '32.GB'", config)
+        self.assertIn("max_time                   = '12.h'", config)
+        self.assertIn("resourceLimits", config)
+        self.assertIn("process.beforeScript = ''", config)
+        test_config = (ROOT / "conf" / "test.config").read_text()
+        self.assertIn("tests/fixtures/samplesheet.csv", test_config)
+        self.assertIn("downsample_depth       = 50", test_config)
+        self.assertIn("aligner                = 'bowtie2'", test_config)
+        self.assertIn("bwa_algorithm          = 'is'", test_config)
+        self.assertNotIn("s3://codonyat", test_config)
+        self.assertIn("workflow.stubRun", test_config)
+        self.assertIn("max_cpus               = 2", test_config)
+        self.assertIn("max_memory             = '4.GB'", test_config)
+        base = (ROOT / "conf" / "base.config").read_text()
+        high = base.split("withLabel: process_high")[1].split("withName:")[0]
+        self.assertIn("cpus   = 8", high)
+        self.assertIn("32.GB", high)
+        self.assertIn("12.h", high)
+        readme = (ROOT / "README.md").read_text()
+        self.assertIn("Bowtie2 is a substitute for the paper's BWA", readme)
+        self.assertIn("Host removal stays BWA-MEM", readme)
+        self.assertIn("--aligner bwa", readme)
+
+    def test_synthetic_fastqs_are_phred33_pairs(self) -> None:
+        import gzip
+
+        r1_path = ROOT / "tests" / "data" / "sampleA_R1.fastq.gz"
+        r2_path = ROOT / "tests" / "data" / "sampleA_R2.fastq.gz"
+        r1 = gzip.open(r1_path, "rt").read().splitlines()
+        r2 = gzip.open(r2_path, "rt").read().splitlines()
+        self.assertGreaterEqual(len(r1), 8)
+        self.assertEqual(len(r1), len(r2))
+        names1 = [line[1:].split()[0] for line in r1[0::4]]
+        names2 = [line[1:].split()[0] for line in r2[0::4]]
+        self.assertEqual(names1, names2)
+        self.assertGreaterEqual(len(r1[1]), 75)
+        quals = set("".join(r1[3::4] + r2[3::4]))
+        self.assertLess(min(ord(c) for c in quals), 59, "Trimmomatic needs a Phred+33-only quality char")
+
+
+if __name__ == "__main__":
+    os.chdir(ROOT)
+    unittest.main(verbosity=2)

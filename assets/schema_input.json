@@ -1,0 +1,29 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://raw.githubusercontent.com/sjoclaudi/ttf-generichness/main/assets/schema_input.json",
+    "title": "ttf-generichness pipeline - params.input schema",
+    "description": "Schema for the samplesheet provided with --input. TreeTopFlow writes CSV header sample,fastq_1,fastq_2. Research use only. fastq_2 is omitted or empty for single-end libraries.",
+    "type": "array",
+    "items": {
+        "type": "object",
+        "properties": {
+            "sample": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._-]{1,100}$",
+                "errorMessage": "Sample name must match ^[A-Za-z0-9._-]{1,100}$",
+                "meta": ["id"]
+            },
+            "fastq_1": {
+                "type": "string",
+                "pattern": "^(s3://|https?://)\\S+\\.(fastq|fq)(\\.gz)?$|^\\S+\\.(fastq|fq)(\\.gz)?$",
+                "errorMessage": "fastq_1 must be an s3:// or https:// URI, or a local path, ending in .fastq/.fq with optional .gz"
+            },
+            "fastq_2": {
+                "type": ["string", "null"],
+                "pattern": "^$|^(s3://|https?://)\\S+\\.(fastq|fq)(\\.gz)?$|^\\S+\\.(fastq|fq)(\\.gz)?$",
+                "errorMessage": "fastq_2 must be empty for single-end data, or an s3:// or https:// URI, or a local path, ending in .fastq/.fq with optional .gz"
+            }
+        },
+        "required": ["sample", "fastq_1"]
+    }
+}
