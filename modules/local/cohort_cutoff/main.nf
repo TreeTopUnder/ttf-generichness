@@ -3,8 +3,8 @@ process COHORT_CUTOFF {
 
     conda "${moduleDir}/environment.yml"
     container "${workflow.containerEngine == 'singularity' && !task.ext.singularity_pull_docker_container
-        ? 'https://depot.galaxyproject.org/singularity/seaborn:0.12.2--pyhdfd78af_0'
-        : 'biocontainers/seaborn:0.12.2--pyhdfd78af_0'}"
+        ? 'https://depot.galaxyproject.org/singularity/python:3.9--1'
+        : 'biocontainers/python:3.9--1'}"
 
     input:
     path stats_files
