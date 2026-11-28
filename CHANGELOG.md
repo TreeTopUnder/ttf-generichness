@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## 0.1.2 - 2026-11-28
+
+- Drop the nf-schema plugin and `validation {}` block from `nextflow.config`. Production Nextflow 26.04.6 resolves nf-schema@2.8.0 even when the pipeline pins 2.2.1; the 2.8 API renamed `helpEnabled` / `failUnrecognisedParams`, so those keys warn and then fail with `No such variable: failUnrecognisedParams`. Box stub-runs only warn. Do not migrate to the 2.8 API — remove the plugin so a pin cannot be overridden.
+- Parse `--input` with Groovy `splitCsv` and explicit samplesheet checks (same `sample` / FASTQ URI contract and error messages as `assets/schema_input.json`). `nextflow_schema.json` is unchanged for the platform.
+- CI rejects a `validation {}` block or nf-schema/nf-validation plugin and runs `nextflow config` with the strict parser when available.
+
 ## 0.1.1 - 2026-11-28
 
 - Host removal: `--host_aligner bowtie2` (default) or `bwa`. Default matches the platform human Bowtie2 index (`GRCh38_noalt_as`, standard `.bt2` or large `.bt2l`). The paper used BWA vs human.

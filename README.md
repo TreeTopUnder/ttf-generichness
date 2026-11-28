@@ -4,7 +4,7 @@ Microbial gene richness against the integrated gene catalog (IGC) — a Nextflow
 
 **Research use only. Not for clinical or diagnostic use.**
 
-Version `0.1.1` reproduces the shotgun gene-richness method of Guillén, Noguera-Julian *et al.*, *Mucosal Immunology* 2019 ([doi:10.1038/s41385-018-0083-7](https://doi.org/10.1038/s41385-018-0083-7)). TreeTopFlow writes a managed `--input` samplesheet and `--outdir`. IGC indexes are built by the sibling pipeline [ttf-index](https://github.com/sjoclaudi/ttf-index) and passed in; this pipeline does not build the production IGC catalog.
+Version `0.1.2` reproduces the shotgun gene-richness method of Guillén, Noguera-Julian *et al.*, *Mucosal Immunology* 2019 ([doi:10.1038/s41385-018-0083-7](https://doi.org/10.1038/s41385-018-0083-7)). TreeTopFlow writes a managed `--input` samplesheet and `--outdir`. IGC indexes are built by the sibling pipeline [ttf-index](https://github.com/sjoclaudi/ttf-index) and passed in; this pipeline does not build the production IGC catalog.
 
 ## Method
 
