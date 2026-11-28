@@ -33,8 +33,18 @@ def write_fasta(path: Path, records: list[tuple[str, str]]) -> None:
                 handle.write(seq[i : i + 60] + "\n")
 
 
+def phred33_qual(length: int) -> str:
+    # Mix characters below ASCII 59 so Trimmomatic can detect Phred+33.
+    # All-'I' (73) sits in the Phred33/Phred64 overlap and fails auto-detect.
+    # Keep ends at Q20 so LEADING:30/TRAILING:30 trim one base each, leaving
+    # READ_LEN-2 >= MINLEN 75.
+    if length < 3:
+        return "5" * length
+    return "5" + ("I" * (length - 2)) + "5"
+
+
 def write_fastq_gz(path: Path, records: list[tuple[str, str]]) -> None:
-    qual = "I" * READ_LEN
+    qual = phred33_qual(READ_LEN)
     with gzip.open(path, "wt") as handle:
         for name, seq in records:
             handle.write(f"@{name}\n{seq}\n+\n{qual}\n")
@@ -43,7 +53,7 @@ def write_fastq_gz(path: Path, records: list[tuple[str, str]]) -> None:
 def pe_from_seq(seq: str, read_id: str) -> tuple[tuple[str, str], tuple[str, str]]:
     r1 = seq[0:READ_LEN]
     r2 = revcomp(seq[FRAG_LEN - READ_LEN : FRAG_LEN])
-    return (f"{read_id}/1", r1), (f"{read_id}/2", r2)
+    return (read_id, r1), (read_id, r2)
 
 
 def main() -> None:

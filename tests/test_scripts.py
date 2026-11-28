@@ -410,6 +410,22 @@ class SchemaTests(unittest.TestCase):
         self.assertIn("Host removal stays BWA-MEM", readme)
         self.assertIn("--aligner bwa", readme)
 
+    def test_synthetic_fastqs_are_phred33_pairs(self) -> None:
+        import gzip
+
+        r1_path = ROOT / "tests" / "data" / "sampleA_R1.fastq.gz"
+        r2_path = ROOT / "tests" / "data" / "sampleA_R2.fastq.gz"
+        r1 = gzip.open(r1_path, "rt").read().splitlines()
+        r2 = gzip.open(r2_path, "rt").read().splitlines()
+        self.assertGreaterEqual(len(r1), 8)
+        self.assertEqual(len(r1), len(r2))
+        names1 = [line[1:].split()[0] for line in r1[0::4]]
+        names2 = [line[1:].split()[0] for line in r2[0::4]]
+        self.assertEqual(names1, names2)
+        self.assertGreaterEqual(len(r1[1]), 75)
+        quals = set("".join(r1[3::4] + r2[3::4]))
+        self.assertLess(min(ord(c) for c in quals), 59, "Trimmomatic needs a Phred+33-only quality char")
+
 
 if __name__ == "__main__":
     os.chdir(ROOT)
