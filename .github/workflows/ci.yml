@@ -33,6 +33,36 @@ jobs:
       - uses: nf-core/setup-nextflow@v2
         with:
           version: "25.10.3"
+      - name: Reject nf-schema validation config
+        run: |
+          set -euo pipefail
+          if grep -E 'validation[[:space:]]*\{' nextflow.config; then
+            echo "nextflow.config must not contain a validation { } block (prod Nextflow has no failUnrecognisedParams)"
+            exit 1
+          fi
+          if grep -E "nf-(schema|validation)" nextflow.config; then
+            echo "nextflow.config must not load the nf-schema or nf-validation plugin (prod can override a version pin)"
+            exit 1
+          fi
+      - name: Parse nextflow.config (strict parser when available)
+        run: |
+          set -euo pipefail
+          set +e
+          NXF_SYNTAX_PARSER=v2 nextflow config -flat > /tmp/nf-config.flat 2>/tmp/nf-config.v2.err
+          status=$?
+          set -e
+          if [ "$status" -eq 0 ]; then
+            echo "Parsed with NXF_SYNTAX_PARSER=v2"
+          elif grep -qiE 'unknown|unrecognised|unrecognized|invalid.*parser|syntax.parser|not supported' /tmp/nf-config.v2.err; then
+            echo "NXF_SYNTAX_PARSER=v2 unavailable; falling back to nextflow config -flat"
+            cat /tmp/nf-config.v2.err
+            nextflow config -flat > /tmp/nf-config.flat
+          else
+            echo "nextflow config failed with NXF_SYNTAX_PARSER=v2:"
+            cat /tmp/nf-config.v2.err
+            exit "$status"
+          fi
+          test -s /tmp/nf-config.flat
       - name: Nextflow lint (v1 parser)
         run: NXF_SYNTAX_PARSER=v1 nextflow lint .
 

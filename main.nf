@@ -2,7 +2,6 @@
 
 nextflow.enable.dsl = 2
 
-include { samplesheetToList } from 'plugin/nf-schema'
 include { TTF_GENERICHNESS } from './workflows/generichness'
 
 def helpMessage() {
@@ -67,14 +66,28 @@ def resolveFile(raw) {
 }
 
 def createReadsChannel(LinkedHashMap row) {
+    def sampleIdPattern = '^[A-Za-z0-9._-]{1,100}$'
+    def fastqPathPattern = '^(s3://|https?://)\\S+\\.(fastq|fq)(\\.gz)?$|^\\S+\\.(fastq|fq)(\\.gz)?$'
     def sample = row.sample?.toString()?.trim()
     if (!sample) {
         error "Samplesheet rows must include a non-empty 'sample' value"
+    }
+    if (!(sample ==~ sampleIdPattern)) {
+        error 'Sample name must match ^[A-Za-z0-9._-]{1,100}$'
+    }
+
+    def fq1raw = row.fastq_1?.toString()?.trim()
+    if (!fq1raw || fq1raw.toLowerCase() in ['null', 'none', 'na']) {
+        error "Sample ${sample} is missing fastq_1"
+    }
+    if (!(fq1raw ==~ fastqPathPattern)) {
+        error "fastq_1 must be an s3:// or https:// URI, or a local path, ending in .fastq/.fq with optional .gz"
     }
     def fq1 = resolveFile(row.fastq_1)
     if (!fq1) {
         error "Sample ${sample} is missing fastq_1"
     }
+
     def fq2raw = row.fastq_2?.toString()?.trim()
     def single_end = !fq2raw || fq2raw.toLowerCase() in ['null', 'none', 'na', '']
     def reads
@@ -82,6 +95,9 @@ def createReadsChannel(LinkedHashMap row) {
     if (single_end) {
         reads = [fq1]
     } else {
+        if (!(fq2raw ==~ fastqPathPattern)) {
+            error "fastq_2 must be empty for single-end data, or an s3:// or https:// URI, or a local path, ending in .fastq/.fq with optional .gz"
+        }
         def fq2 = resolveFile(row.fastq_2)
         if (!fq2) {
             error "Sample ${sample} has fastq_2 set but the file could not be resolved"
@@ -122,14 +138,9 @@ workflow {
     }
 
     ch_input = Channel
-        .fromList(samplesheetToList(file(params.input).toString(), "${projectDir}/assets/schema_input.json"))
-        .map { items ->
-            def meta = items[0]
-            def fq1 = items.size() > 1 ? items[1] : null
-            def fq2 = items.size() > 2 ? items[2] : null
-            def row = [sample: meta.id, fastq_1: fq1, fastq_2: fq2]
-            createReadsChannel(row)
-        }
+        .fromPath(params.input, checkIfExists: true)
+        .splitCsv(header: true)
+        .map { row -> createReadsChannel(row) }
 
     TTF_GENERICHNESS(ch_input)
 }
