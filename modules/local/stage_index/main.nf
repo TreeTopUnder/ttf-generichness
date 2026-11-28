@@ -30,6 +30,7 @@ process STAGE_INDEX {
                 tar -xf ${source} -C index
                 ;;
             *)
+                # Directory contents, a tarball, or a prefix glob of *.bt2 / *.bt2l files.
                 cp -a ${source} index/
                 ;;
         esac

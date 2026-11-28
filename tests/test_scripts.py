@@ -347,9 +347,12 @@ class SchemaTests(unittest.TestCase):
             "input",
             "outdir",
             "aligner",
+            "host_aligner",
+            "host_bowtie2_index",
             "host_bwa_index",
             "host_fasta",
             "skip_host_removal",
+            "host_min_mapq",
             "igc_bwa_index",
             "igc_bowtie2_index",
             "igc_fasta",
@@ -371,6 +374,9 @@ class SchemaTests(unittest.TestCase):
         ]:
             self.assertIn(key, props)
         self.assertEqual(props["aligner"]["default"], "bowtie2")
+        self.assertEqual(props["host_aligner"]["default"], "bowtie2")
+        self.assertEqual(props["host_aligner"]["enum"], ["bowtie2", "bwa"])
+        self.assertEqual(props["host_min_mapq"]["default"], 20)
         self.assertEqual(props["downsample_depth"]["default"], 10000000)
         self.assertEqual(props["count_unit"]["default"], "fragment")
         self.assertEqual(props["trim_leading"]["default"], 30)
@@ -383,8 +389,11 @@ class SchemaTests(unittest.TestCase):
     def test_nextflow_config_manifest_and_test_profile(self) -> None:
         config = (ROOT / "nextflow.config").read_text()
         self.assertIn("name            = 'ttf-generichness'", config)
-        self.assertIn("version         = '0.1.0'", config)
+        self.assertIn("version         = '0.1.1'", config)
         self.assertIn("aligner                    = 'bowtie2'", config)
+        self.assertIn("host_aligner               = 'bowtie2'", config)
+        self.assertIn("host_bowtie2_index         = null", config)
+        self.assertIn("host_min_mapq              = 20", config)
         self.assertIn("nf-schema@", config)
         self.assertIn("max_cpus                   = 8", config)
         self.assertIn("max_memory                 = '32.GB'", config)
@@ -395,6 +404,8 @@ class SchemaTests(unittest.TestCase):
         self.assertIn("tests/fixtures/samplesheet.csv", test_config)
         self.assertIn("downsample_depth       = 50", test_config)
         self.assertIn("aligner                = 'bowtie2'", test_config)
+        self.assertIn("host_aligner           = 'bowtie2'", test_config)
+        self.assertIn("BOWTIE2_BUILD_HOST", test_config)
         self.assertIn("bwa_algorithm          = 'is'", test_config)
         self.assertNotIn("s3://codonyat", test_config)
         self.assertIn("workflow.stubRun", test_config)
@@ -405,10 +416,23 @@ class SchemaTests(unittest.TestCase):
         self.assertIn("cpus   = 8", high)
         self.assertIn("32.GB", high)
         self.assertIn("12.h", high)
+        self.assertIn("BOWTIE2_ALIGN_HOST", base)
+        self.assertIn("BOWTIE2_BUILD_HOST", base)
         readme = (ROOT / "README.md").read_text()
         self.assertIn("Bowtie2 is a substitute for the paper's BWA", readme)
-        self.assertIn("Host removal stays BWA-MEM", readme)
+        self.assertIn("Host removal defaults to Bowtie2", readme)
+        self.assertIn("paper used bwa", readme.lower())
+        self.assertIn("MAPQ > 20 roughly means", readme)
+        self.assertIn("--host_aligner bwa", readme)
         self.assertIn("--aligner bwa", readme)
+        workflow = (ROOT / "workflows" / "generichness.nf").read_text()
+        self.assertIn("BOWTIE2_ALIGN as BOWTIE2_ALIGN_HOST", workflow)
+        self.assertIn("BOWTIE2_BUILD as BOWTIE2_BUILD_HOST", workflow)
+        self.assertIn("params.host_min_mapq", workflow)
+        self.assertIn("resolveBowtie2Index", workflow)
+        host_filter = (ROOT / "modules" / "local" / "host_filter" / "main.nf").read_text()
+        self.assertIn("host_q = (min_mapq as int) + 1", host_filter)
+        self.assertIn("-q ${host_q}", host_filter)
 
     def test_synthetic_fastqs_are_phred33_pairs(self) -> None:
         import gzip
@@ -425,6 +449,51 @@ class SchemaTests(unittest.TestCase):
         self.assertGreaterEqual(len(r1[1]), 75)
         quals = set("".join(r1[3::4] + r2[3::4]))
         self.assertLess(min(ord(c) for c in quals), 59, "Trimmomatic needs a Phred+33-only quality char")
+
+
+class ManifestTests(unittest.TestCase):
+    def test_manifest_records_host_aligner(self) -> None:
+        tmp = Path(tempfile.mkdtemp(prefix="ttf-gr-manifest-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        dummy = tmp / "gene_richness.tsv"
+        dummy.write_text("sample\trichness_50\n")
+        versions = tmp / "versions.yml"
+        versions.write_text("bowtie2: 2.5.4\n")
+        threshold = tmp / "threshold.json"
+        threshold.write_text(json.dumps({"threshold": None, "status": "not_bimodal"}))
+        manifest_path = tmp / "manifest.json"
+        subprocess.check_call(
+            [
+                sys.executable,
+                str(BIN / "build_manifest.py"),
+                "--files",
+                str(dummy),
+                "--versions",
+                str(versions),
+                "--threshold-json",
+                str(threshold),
+                "--pipeline-version",
+                "0.1.1",
+                "--aligner",
+                "bowtie2",
+                "--host-aligner",
+                "bwa",
+                "--count-unit",
+                "fragment",
+                "--downsample-depth",
+                "50",
+                "--md5sums",
+                str(tmp / "md5sums.txt"),
+                "--manifest",
+                str(manifest_path),
+            ]
+        )
+        payload = json.loads(manifest_path.read_text())
+        self.assertEqual(payload["pipeline"], "ttf-generichness")
+        self.assertEqual(payload["version"], "0.1.1")
+        self.assertEqual(payload["aligner"], "bowtie2")
+        self.assertEqual(payload["host_aligner"], "bwa")
+        self.assertTrue(payload["research_use_only"])
 
 
 if __name__ == "__main__":

@@ -51,10 +51,12 @@ jobs:
           ! grep -q "process.queue" awsbatch.cfg
           ! grep -q "aws_queue is required" awsbatch.cfg
           ! grep -q "Missing required parameter --aws_queue" awsbatch.cfg
-      - name: Stub-run default Bowtie2 aligner
+      - name: Stub-run default Bowtie2 aligner and host aligner
         run: NXF_SYNTAX_PARSER=v1 nextflow run . -profile test -stub-run --outdir results_bt2
-      - name: Stub-run paper-faithful BWA aligner
+      - name: Stub-run paper-faithful BWA IGC aligner
         run: NXF_SYNTAX_PARSER=v1 nextflow run . -profile test -stub-run --aligner bwa --outdir results_bwa
+      - name: Stub-run paper-faithful BWA host aligner
+        run: NXF_SYNTAX_PARSER=v1 nextflow run . -profile test -stub-run --host_aligner bwa --outdir results_host_bwa
       - name: Stub-run skip host removal
         run: NXF_SYNTAX_PARSER=v1 nextflow run . -profile test -stub-run --skip_host_removal --outdir results_nohost
       - name: Confirm expected stub outputs
@@ -74,10 +76,15 @@ jobs:
           test -f results_bt2/richness/sampleB/sampleB.gene_counts.tsv.gz
           grep -q '"pipeline": "ttf-generichness"' results_bt2/manifest.json
           grep -q '"aligner": "bowtie2"' results_bt2/manifest.json
+          grep -q '"host_aligner": "bowtie2"' results_bt2/manifest.json
           grep -q 'gene_richness.tsv' results_bt2/md5sums.txt
           test -f results_bwa/richness/gene_richness.tsv
           test -f results_bwa/manifest.json
           grep -q '"aligner": "bwa"' results_bwa/manifest.json
+          test -f results_host_bwa/richness/gene_richness.tsv
+          test -f results_host_bwa/manifest.json
+          grep -q '"host_aligner": "bwa"' results_host_bwa/manifest.json
+          grep -q '"aligner": "bowtie2"' results_host_bwa/manifest.json
           test -f results_nohost/richness/gene_richness.tsv
 
   docker:
@@ -88,7 +95,7 @@ jobs:
       - uses: nf-core/setup-nextflow@v2
         with:
           version: "24.10.4"
-      - name: Real run default Bowtie2 aligner
+      - name: Real run default Bowtie2 IGC and host aligner
         run: NXF_SYNTAX_PARSER=v1 nextflow run . -profile test,docker --outdir results_docker
       - name: Confirm published richness outputs
         run: |
@@ -128,6 +135,9 @@ jobs:
           manifest = json.loads(Path("results_docker/manifest.json").read_text())
           assert manifest["pipeline"] == "ttf-generichness"
           assert manifest["aligner"] == "bowtie2"
+          assert manifest["host_aligner"] == "bowtie2"
+          host_tsv = Path("results_docker/host_filter/sampleA.host_filter.tsv")
+          assert host_tsv.exists(), host_tsv
           PY
       - name: Real run paper-faithful BWA aligner
         run: NXF_SYNTAX_PARSER=v1 nextflow run . -profile test,docker --aligner bwa --outdir results_docker_bwa

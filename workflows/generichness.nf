@@ -5,7 +5,9 @@ include { BWA_MEM as BWA_MEM_HOST } from '../modules/nf-core/bwa/mem/main'
 include { BWA_MEM as BWA_MEM_IGC } from '../modules/nf-core/bwa/mem/main'
 include { BWA_INDEX as BWA_INDEX_HOST } from '../modules/nf-core/bwa/index/main'
 include { BWA_INDEX as BWA_INDEX_IGC } from '../modules/nf-core/bwa/index/main'
+include { BOWTIE2_ALIGN as BOWTIE2_ALIGN_HOST } from '../modules/nf-core/bowtie2/align/main'
 include { BOWTIE2_ALIGN as BOWTIE2_ALIGN_IGC } from '../modules/nf-core/bowtie2/align/main'
+include { BOWTIE2_BUILD as BOWTIE2_BUILD_HOST } from '../modules/nf-core/bowtie2/build/main'
 include { BOWTIE2_BUILD as BOWTIE2_BUILD_IGC } from '../modules/nf-core/bowtie2/build/main'
 include { GUNZIP as GUNZIP_HOST } from '../modules/nf-core/gunzip/main'
 include { GUNZIP as GUNZIP_IGC } from '../modules/nf-core/gunzip/main'
@@ -32,6 +34,52 @@ def hasValue(raw) {
 def as_singleton(ch) {
     // collect() turns one [meta, path] emission into a reusable value tuple.
     ch.collect()
+}
+
+def existing_paths(pattern) {
+    def hit = file(pattern)
+    if (hit instanceof Collection) {
+        return hit.findAll { path ->
+            try {
+                return path.exists()
+            } catch (Exception ignored) {
+                return true
+            }
+        }
+    }
+    try {
+        return hit.exists() ? [hit] : []
+    } catch (Exception ignored) {
+        return [hit]
+    }
+}
+
+def resolveBowtie2Index(raw) {
+    // Dir, tarball, or index prefix. Collects both standard *.bt2 and large *.bt2l.
+    def value = raw.toString().trim()
+    def lower = value.toLowerCase()
+    if (lower.endsWith('.tar') || lower.endsWith('.tgz') || lower.endsWith('.tar.gz')) {
+        return file(value)
+    }
+    def src = file(value)
+    try {
+        if (src.exists() && src.isDirectory()) {
+            return src
+        }
+    } catch (Exception ignored) {
+    }
+    def collected = []
+    collected.addAll(existing_paths("${value}*.bt2"))
+    collected.addAll(existing_paths("${value}*.bt2l"))
+    if (!collected) {
+        collected.addAll(existing_paths("${value}/*.bt2"))
+        collected.addAll(existing_paths("${value}/*.bt2l"))
+    }
+    collected = collected.unique()
+    if (collected) {
+        return collected.size() == 1 ? collected[0] : collected
+    }
+    return src
 }
 
 workflow TTF_GENERICHNESS {
@@ -64,8 +112,46 @@ workflow TTF_GENERICHNESS {
 
     dummy_fasta = Channel.value([[id: 'dummy'], []])
 
+    host_aligner = params.host_aligner.toString().trim().toLowerCase()
+    if (!(host_aligner in ['bwa', 'bowtie2'])) {
+        error "Parameter --host_aligner must be 'bwa' or 'bowtie2'"
+    }
+
     if (params.skip_host_removal) {
         ch_microbial = ch_trimmed
+    } else if (host_aligner == 'bowtie2') {
+        if (hasValue(params.host_bowtie2_index)) {
+            STAGE_INDEX_HOST(Channel.of([[id: 'host'], resolveBowtie2Index(params.host_bowtie2_index)]))
+            ch_host_index = as_singleton(STAGE_INDEX_HOST.out.index)
+            ch_host_fasta = dummy_fasta
+        } else if (hasValue(params.host_fasta)) {
+            host_fa = file(params.host_fasta)
+            if (host_fa.name.endsWith('.gz')) {
+                GUNZIP_HOST(Channel.of([[id: 'host'], host_fa]))
+                ch_versions = ch_versions.mix(GUNZIP_HOST.out.versions)
+                BOWTIE2_BUILD_HOST(GUNZIP_HOST.out.gunzip)
+                ch_host_fasta = as_singleton(GUNZIP_HOST.out.gunzip)
+            } else {
+                BOWTIE2_BUILD_HOST(Channel.of([[id: 'host'], host_fa]))
+                ch_host_fasta = Channel.value([[id: 'host'], host_fa])
+            }
+            ch_versions   = ch_versions.mix(BOWTIE2_BUILD_HOST.out.versions)
+            ch_host_index = as_singleton(BOWTIE2_BUILD_HOST.out.index)
+        } else {
+            def hint = hasValue(params.host_bwa_index) ? " (a BWA index was set; pass --host_aligner bwa or --host_bowtie2_index)" : ""
+            error "Bowtie2 host removal requires --host_bowtie2_index or --host_fasta${hint} (or set --skip_host_removal)"
+        }
+
+        BOWTIE2_ALIGN_HOST(
+            ch_trimmed,
+            ch_host_index,
+            ch_host_fasta,
+            false,
+            false
+        )
+        ch_versions = ch_versions.mix(BOWTIE2_ALIGN_HOST.out.versions)
+        ch_multiqc  = ch_multiqc.mix(BOWTIE2_ALIGN_HOST.out.log.collect { it[1] }.ifEmpty([]))
+        ch_host_bam = BOWTIE2_ALIGN_HOST.out.bam
     } else {
         if (hasValue(params.host_bwa_index)) {
             STAGE_INDEX_HOST(Channel.of([[id: 'host'], file(params.host_bwa_index)]))
@@ -82,10 +168,11 @@ workflow TTF_GENERICHNESS {
                 BWA_INDEX_HOST(Channel.of([[id: 'host'], host_fa]))
                 ch_host_fasta = Channel.value([[id: 'host'], host_fa])
             }
-            ch_versions = ch_versions.mix(BWA_INDEX_HOST.out.versions)
+            ch_versions   = ch_versions.mix(BWA_INDEX_HOST.out.versions)
             ch_host_index = as_singleton(BWA_INDEX_HOST.out.index)
         } else {
-            error "Host removal requires --host_bwa_index or --host_fasta (or set --skip_host_removal)"
+            def hint = hasValue(params.host_bowtie2_index) ? " (a Bowtie2 index was set; pass --host_aligner bowtie2 or --host_bwa_index)" : ""
+            error "BWA host removal requires --host_bwa_index or --host_fasta${hint} (or set --skip_host_removal)"
         }
 
         BWA_MEM_HOST(
@@ -95,10 +182,13 @@ workflow TTF_GENERICHNESS {
             false
         )
         ch_versions = ch_versions.mix(BWA_MEM_HOST.out.versions)
+        ch_host_bam = BWA_MEM_HOST.out.bam
+    }
 
+    if (!params.skip_host_removal) {
         HOST_FILTER(
-            BWA_MEM_HOST.out.bam,
-            params.min_mapq
+            ch_host_bam,
+            params.host_min_mapq
         )
         ch_versions  = ch_versions.mix(HOST_FILTER.out.versions)
         ch_microbial = HOST_FILTER.out.reads
@@ -145,7 +235,7 @@ workflow TTF_GENERICHNESS {
         ch_igc_bam  = BWA_MEM_IGC.out.bam
     } else {
         if (hasValue(params.igc_bowtie2_index)) {
-            STAGE_INDEX_IGC(Channel.of([[id: 'igc'], file(params.igc_bowtie2_index)]))
+            STAGE_INDEX_IGC(Channel.of([[id: 'igc'], resolveBowtie2Index(params.igc_bowtie2_index)]))
             ch_igc_index = as_singleton(STAGE_INDEX_IGC.out.index)
             ch_igc_fasta = dummy_fasta
         } else if (hasValue(params.igc_fasta)) {
@@ -260,6 +350,7 @@ workflow TTF_GENERICHNESS {
         ch_tool_versions,
         COHORT_CUTOFF.out.threshold,
         aligner,
+        host_aligner,
         params.count_unit,
         params.downsample_depth
     )
