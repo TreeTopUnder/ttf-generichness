@@ -23,8 +23,11 @@ def helpMessage() {
           --igc_bwa_index     Prebuilt BWA IGC index when --aligner bwa
 
         Host removal (unless --skip_host_removal):
-          --host_bwa_index    Prebuilt BWA human index dir or tarball
-          --host_fasta        Optional FASTA used to build the host index
+          --host_aligner         bowtie2 (default, GRCh38_noalt_as .bt2/.bt2l) or bwa (paper)
+          --host_bowtie2_index   Prebuilt Bowtie2 human index dir or prefix
+          --host_bwa_index       Prebuilt BWA human index dir or tarball
+          --host_fasta           Optional FASTA used to build the host index for host_aligner
+          --host_min_mapq        Unique-host discard MAPQ > this (default 20)
 
         Optional:
           --aligner           bowtie2 (default, ttf-index .bt2l) or bwa (paper-faithful)
@@ -108,6 +111,10 @@ workflow {
 
     if (!(params.aligner.toString().trim().toLowerCase() in ['bwa', 'bowtie2'])) {
         error "Parameter --aligner must be one of: bwa, bowtie2"
+    }
+
+    if (!(params.host_aligner.toString().trim().toLowerCase() in ['bwa', 'bowtie2'])) {
+        error "Parameter --host_aligner must be one of: bwa, bowtie2"
     }
 
     if (!(params.count_unit.toString().trim().toLowerCase() in ['fragment', 'read'])) {

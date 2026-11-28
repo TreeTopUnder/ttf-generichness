@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented in this file.
 
+## 0.1.1 - 2026-11-28
+
+- Host removal: `--host_aligner bowtie2` (default) or `bwa`. Default matches the platform human Bowtie2 index (`GRCh38_noalt_as`, standard `.bt2` or large `.bt2l`). The paper used BWA vs human.
+- New `--host_bowtie2_index` (dir, prefix, or tarball; `s3://` / `https://` / local) and `--host_min_mapq` (default 20). `--host_fasta` builds an index for the chosen host aligner (`BOWTIE2_BUILD` in the test profile).
+- Same unique-host rule as 0.1.0: discard reads aligning uniquely to host with MAPQ > 20 and keep everything else. Bowtie2 MAPQ is not BWA MAPQ; under end-to-end defaults, MAPQ>20 roughly means unique.
+- nf-core `bowtie2/align` aliased as `BOWTIE2_ALIGN_HOST` plus existing `HOST_FILTER` (`samtools`). Host mapping stays within 8 vCPU / 32 GB / 12 h.
+
 ## 0.1.0 - 2026-11-28
 
 Initial TreeTopFlow gene-richness pipeline reproducing Guillén, Noguera-Julian *et al.*, *Mucosal Immunology* 2019 (doi:10.1038/s41385-018-0083-7).

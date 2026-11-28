@@ -42,23 +42,42 @@
                     "description": "IGC aligner. Default bowtie2 uses the prebuilt IGC .bt2l index from ttf-index (a substitute for the paper's BWA). bwa is the paper-faithful BWA-MEM mode.",
                     "fa_icon": "fas fa-align-left"
                 },
+                "host_aligner": {
+                    "type": "string",
+                    "default": "bowtie2",
+                    "enum": ["bowtie2", "bwa"],
+                    "description": "Host aligner. Default bowtie2 uses a prebuilt human Bowtie2 index (platform GRCh38_noalt_as, standard .bt2 or large .bt2l). bwa is the paper-faithful BWA-MEM mode. Used unless --skip_host_removal.",
+                    "fa_icon": "fas fa-user-slash"
+                },
+                "host_bowtie2_index": {
+                    "type": "string",
+                    "default": null,
+                    "description": "Prebuilt Bowtie2 human index directory, tarball, or prefix (s3://, https://, or local). Accepts standard *.bt2 and large *.bt2l files. Used when --host_aligner bowtie2 unless --host_fasta is set for a test build.",
+                    "fa_icon": "fas fa-folder"
+                },
                 "host_bwa_index": {
                     "type": "string",
                     "default": null,
-                    "description": "Prebuilt BWA human index directory or tarball (.tar/.tar.gz). Host removal always uses BWA-MEM (paper-faithful), even when IGC mapping uses Bowtie2. Used unless --skip_host_removal.",
+                    "description": "Prebuilt BWA human index directory or tarball (.tar/.tar.gz). Used when --host_aligner bwa unless --host_fasta is set for a test build.",
                     "fa_icon": "fas fa-folder"
                 },
                 "host_fasta": {
                     "type": "string",
                     "default": null,
-                    "description": "Optional human FASTA used to build a BWA host index when --host_bwa_index is absent. Fine for tests; production should pass a prebuilt index.",
+                    "description": "Optional human FASTA used to build a host index for the chosen --host_aligner when the matching prebuilt index is absent. Fine for tests; production should pass a prebuilt index.",
                     "fa_icon": "fas fa-dna"
                 },
                 "skip_host_removal": {
                     "type": "boolean",
                     "default": false,
-                    "description": "Skip BWA host mapping and unique-human filtering.",
+                    "description": "Skip host mapping and unique-human filtering.",
                     "fa_icon": "fas fa-forward"
+                },
+                "host_min_mapq": {
+                    "type": "integer",
+                    "default": 20,
+                    "description": "Discard host alignments with MAPQ > this value (paper: higher than Q20). For Bowtie2 end-to-end defaults, MAPQ>20 roughly means unique. IGC unique keep uses --min_mapq instead.",
+                    "fa_icon": "fas fa-filter"
                 },
                 "igc_bwa_index": {
                     "type": "string",
@@ -88,7 +107,7 @@
                 "bowtie2_large_index": {
                     "type": "boolean",
                     "default": false,
-                    "description": "Force bowtie2-build --large-index (*.bt2l) when building a test IGC index.",
+                    "description": "Force bowtie2-build --large-index (*.bt2l) when building a test IGC or host index.",
                     "fa_icon": "fas fa-expand"
                 }
             }
@@ -145,7 +164,7 @@
                 "min_mapq": {
                     "type": "integer",
                     "default": 20,
-                    "description": "Minimum MAPQ for unique IGC alignments (paper: Q20, i.e. MAPQ >= 20). Host unique-human discard uses MAPQ > this value."
+                    "description": "Minimum MAPQ for unique IGC alignments (paper: Q20, i.e. MAPQ >= 20). Host unique-human discard uses --host_min_mapq (MAPQ > that value)."
                 },
                 "count_unit": {
                     "type": "string",

@@ -60,8 +60,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--files", nargs="*", type=Path, default=[])
     parser.add_argument("--versions", nargs="*", type=Path, default=[])
-    parser.add_argument("--pipeline-version", default="0.1.0")
+    parser.add_argument("--pipeline-version", default="0.1.1")
     parser.add_argument("--aligner", default="bowtie2")
+    parser.add_argument("--host-aligner", default="bowtie2")
     parser.add_argument("--count-unit", default="fragment")
     parser.add_argument("--downsample-depth", type=int, default=10_000_000)
     parser.add_argument("--doi", default="10.1038/s41385-018-0083-7")
@@ -95,6 +96,7 @@ def main() -> int:
         "doi": args.doi,
         "research_use_only": True,
         "aligner": args.aligner,
+        "host_aligner": args.host_aligner,
         "count_unit": args.count_unit,
         "downsample_depth": args.downsample_depth,
         "cutoff_status": cutoff_status,

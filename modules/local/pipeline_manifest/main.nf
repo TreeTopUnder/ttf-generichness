@@ -11,6 +11,7 @@ process PIPELINE_MANIFEST {
     path versions
     path threshold_json
     val aligner
+    val host_aligner
     val count_unit
     val downsample_depth
 
@@ -30,6 +31,7 @@ process PIPELINE_MANIFEST {
         --threshold-json ${threshold_json} \\
         --pipeline-version ${workflow.manifest.version} \\
         --aligner ${aligner} \\
+        --host-aligner ${host_aligner} \\
         --count-unit ${count_unit} \\
         --downsample-depth ${downsample_depth} \\
         --md5sums md5sums.txt \\
@@ -49,6 +51,7 @@ process PIPELINE_MANIFEST {
         --threshold-json ${threshold_json} \\
         --pipeline-version ${workflow.manifest.version} \\
         --aligner ${aligner} \\
+        --host-aligner ${host_aligner} \\
         --count-unit ${count_unit} \\
         --downsample-depth ${downsample_depth} \\
         --md5sums md5sums.txt \\

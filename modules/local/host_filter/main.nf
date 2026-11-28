@@ -24,7 +24,8 @@ process HOST_FILTER {
     def host_q = (min_mapq as int) + 1
     if (meta.single_end) {
         """
-        # Discard primary unique human alignments with MAPQ > ${min_mapq} (paper: higher than Q20).
+        # Discard primary unique human alignments with MAPQ > ${min_mapq}
+        # (paper BWA: higher than Q20; Bowtie2 end-to-end: MAPQ>20 ≈ unique).
         samtools view -F 2308 -q ${host_q} ${bam} | cut -f1 | sort -u > unique_host_qnames.txt
         n_unique=\$(wc -l < unique_host_qnames.txt | tr -d ' ')
 
