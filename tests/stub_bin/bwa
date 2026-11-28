@@ -1,0 +1,5 @@
+#!/bin/bash
+echo "Program: bwa (alignment via Burrows-Wheeler transformation)"
+echo "Version: 0.7.18-r1243"
+echo "Contact: Heng Li <lh3@sanger.ac.uk>"
+exit 0

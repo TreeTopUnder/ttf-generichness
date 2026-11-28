@@ -1,0 +1,144 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+jobs:
+  scripts:
+    name: Script unit tests and schema validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: nf-core/setup-nextflow@v2
+        with:
+          version: "24.10.4"
+      - name: Install test dependencies
+        run: pip install jsonschema nf-core
+      - name: Run helper-script tests
+        run: python tests/test_scripts.py
+      - name: Lint nextflow schema
+        run: nf-core pipelines schema lint
+
+  lint:
+    name: Nextflow lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: nf-core/setup-nextflow@v2
+        with:
+          version: "25.10.3"
+      - name: Nextflow lint (v1 parser)
+        run: NXF_SYNTAX_PARSER=v1 nextflow lint .
+
+  stub-run:
+    name: Nextflow stub-run
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: nf-core/setup-nextflow@v2
+        with:
+          version: "24.10.4"
+      - name: AWS Batch config must not require aws_queue and must disable docker
+        run: |
+          nextflow config -profile awsbatch > awsbatch.cfg
+          grep -A2 '^docker {' awsbatch.cfg | grep -q 'enabled = false'
+          ! grep -q "process.queue" awsbatch.cfg
+          ! grep -q "aws_queue is required" awsbatch.cfg
+          ! grep -q "Missing required parameter --aws_queue" awsbatch.cfg
+      - name: Stub-run default Bowtie2 aligner
+        run: NXF_SYNTAX_PARSER=v1 nextflow run . -profile test -stub-run --outdir results_bt2
+      - name: Stub-run paper-faithful BWA aligner
+        run: NXF_SYNTAX_PARSER=v1 nextflow run . -profile test -stub-run --aligner bwa --outdir results_bwa
+      - name: Stub-run skip host removal
+        run: NXF_SYNTAX_PARSER=v1 nextflow run . -profile test -stub-run --skip_host_removal --outdir results_nohost
+      - name: Confirm expected stub outputs
+        run: |
+          test -f results_bt2/pipeline_info/software_versions.yml
+          test -f results_bt2/pipeline_info/execution_trace.txt
+          test -f results_bt2/pipeline_info/execution_timeline.html
+          test -f results_bt2/pipeline_info/execution_report.html
+          test -f results_bt2/richness/gene_richness.tsv
+          test -f results_bt2/richness/threshold.json
+          test -f results_bt2/richness/gene_richness_density.svg
+          test -f results_bt2/richness/gene_richness_density.png
+          test -f results_bt2/manifest.json
+          test -f results_bt2/md5sums.txt
+          test -f results_bt2/multiqc/multiqc_report.html
+          test -f results_bt2/richness/sampleA/sampleA.gene_counts.tsv.gz
+          test -f results_bt2/richness/sampleB/sampleB.gene_counts.tsv.gz
+          grep -q '"pipeline": "ttf-generichness"' results_bt2/manifest.json
+          grep -q '"aligner": "bowtie2"' results_bt2/manifest.json
+          grep -q 'gene_richness.tsv' results_bt2/md5sums.txt
+          test -f results_bwa/richness/gene_richness.tsv
+          test -f results_bwa/manifest.json
+          grep -q '"aligner": "bwa"' results_bwa/manifest.json
+          test -f results_nohost/richness/gene_richness.tsv
+
+  docker:
+    name: Docker test run
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: nf-core/setup-nextflow@v2
+        with:
+          version: "24.10.4"
+      - name: Real run default Bowtie2 aligner
+        run: NXF_SYNTAX_PARSER=v1 nextflow run . -profile test,docker --outdir results_docker
+      - name: Confirm published richness outputs
+        run: |
+          set -euo pipefail
+          test -f results_docker/pipeline_info/software_versions.yml
+          test -f results_docker/pipeline_info/execution_trace.txt
+          test -f results_docker/pipeline_info/execution_timeline.html
+          test -f results_docker/pipeline_info/execution_report.html
+          test -f results_docker/richness/gene_richness.tsv
+          test -f results_docker/richness/threshold.json
+          test -f results_docker/richness/gene_richness_density.svg
+          test -f results_docker/richness/gene_richness_density.png
+          test -f results_docker/manifest.json
+          test -f results_docker/md5sums.txt
+          test -f results_docker/multiqc/multiqc_report.html
+          test -f results_docker/richness/sampleA/sampleA.gene_counts.tsv.gz
+          test -f results_docker/richness/sampleB/sampleB.gene_counts.tsv.gz
+          grep -q 'sampleA' results_docker/richness/gene_richness.tsv
+          grep -q 'sampleB' results_docker/richness/gene_richness.tsv
+          grep -q 'richness_50' results_docker/richness/gene_richness.tsv
+          grep -q 'richness_20' results_docker/richness/gene_richness.tsv
+          python3 - <<'PY'
+          from pathlib import Path
+          import json
+          table = Path("results_docker/richness/gene_richness.tsv").read_text().splitlines()
+          header = table[0].split("\t")
+          assert "aligned" in header
+          assert "below_depth" in header
+          rows = [dict(zip(header, line.split("\t"))) for line in table[1:] if line.strip()]
+          assert {row["sample"] for row in rows} == {"sampleA", "sampleB"}
+          for row in rows:
+              assert int(row["aligned"]) > 0, row
+              assert int(row["richness_50"]) > 0, row
+          payload = json.loads(Path("results_docker/richness/threshold.json").read_text())
+          assert payload["downsample_depth"] == 50
+          assert payload["bandwidth_method"] == "scott"
+          manifest = json.loads(Path("results_docker/manifest.json").read_text())
+          assert manifest["pipeline"] == "ttf-generichness"
+          assert manifest["aligner"] == "bowtie2"
+          PY
+      - name: Real run paper-faithful BWA aligner
+        run: NXF_SYNTAX_PARSER=v1 nextflow run . -profile test,docker --aligner bwa --outdir results_docker_bwa
+      - name: Confirm BWA richness table
+        run: |
+          test -f results_docker_bwa/richness/gene_richness.tsv
+          test -f results_docker_bwa/manifest.json
+          grep -q '"aligner": "bwa"' results_docker_bwa/manifest.json
+          grep -q 'sampleA' results_docker_bwa/richness/gene_richness.tsv
+      - name: Dump Nextflow log on failure
+        if: failure()
+        run: |
+          ls -la .nextflow.log results_docker results_docker_bwa 2>/dev/null || true
+          if [ -f .nextflow.log ]; then cat .nextflow.log; fi

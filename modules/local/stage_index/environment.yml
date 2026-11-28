@@ -1,0 +1,7 @@
+---
+channels:
+  - conda-forge
+dependencies:
+  - conda-forge::coreutils=9.5
+  - conda-forge::gzip=1.13
+  - conda-forge::tar=1.35
