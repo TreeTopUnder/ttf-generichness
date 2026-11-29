@@ -1,0 +1,52 @@
+cff-version: 1.2.0
+message: "If you use this pipeline, please cite the method paper below, this software, and the IGC catalogue."
+type: software
+title: ttf-generichness
+abstract: "Lean Nextflow pipeline that estimates microbial gene richness against the integrated gene catalog (IGC), reproducing the method of Guillén, Noguera-Julian et al., Mucosal Immunology 2019. Research use only. Not for clinical or diagnostic use."
+authors:
+  - name: "TreeTopUnder"
+    website: "https://treetopunder.com"
+repository-code: "https://github.com/TreeTopUnder/ttf-generichness"
+url: "https://treetopunder.com"
+license: MIT
+version: "0.1.2"
+date-released: "2026-11-28"
+keywords:
+  - gene richness
+  - IGC
+  - metagenomics
+  - Nextflow
+  - TreeTopFlow
+  - TreeTopUnder
+preferred-citation:
+  type: article
+  title: "Low nadir CD4+ T-cell counts predict gut dysbiosis in HIV-1 infection"
+  authors:
+    - family-names: Guillén
+      given-names: Yolanda
+    - family-names: Noguera-Julian
+      given-names: Marc
+    - family-names: Rivera
+      given-names: Javier
+  year: 2019
+  journal: "Mucosal Immunology"
+  volume: "12"
+  start: 232
+  end: 246
+  doi: "10.1038/s41385-018-0083-7"
+references:
+  - type: article
+    title: "An integrated catalog of reference genes in the human gut microbiome"
+    authors:
+      - family-names: Li
+        given-names: Junhua
+      - family-names: Jia
+        given-names: Huijue
+      - family-names: Cai
+        given-names: Xianghang
+    year: 2014
+    journal: "Nature Biotechnology"
+    volume: "32"
+    start: 834
+    end: 841
+    doi: "10.1038/nbt.2942"
