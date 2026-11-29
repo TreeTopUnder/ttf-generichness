@@ -4,11 +4,7 @@ Microbial Gene Richness (IGC) — a Nextflow DSL2 pipeline maintained by TreeTop
 
 **Research use only. Not for clinical or diagnostic use.**
 
-Version `0.1.2` reproduces the shotgun gene-richness method of Guillén, Noguera-Julian *et al.*, *Mucosal Immunology* 2019 ([doi:10.1038/s41385-018-0083-7](https://doi.org/10.1038/s41385-018-0083-7)). TreeTopFlow writes a managed `--input` samplesheet and `--outdir`. IGC indexes are built by the sibling pipeline [ttf-index](https://github.com/sjoclaudi/ttf-index) and passed in; this pipeline does not build the production IGC catalog.
-
-## Repository location
-
-The working repository is currently [sjoclaudi/ttf-generichness](https://github.com/sjoclaudi/ttf-generichness). A move to the TreeTopUnder GitHub organization is planned. Until that move is complete, use `nextflow run sjoclaudi/ttf-generichness` as shown below.
+Version `0.1.2` reproduces the shotgun gene-richness method of Guillén, Noguera-Julian *et al.*, *Mucosal Immunology* 2019 ([doi:10.1038/s41385-018-0083-7](https://doi.org/10.1038/s41385-018-0083-7)). TreeTopFlow writes a managed `--input` samplesheet and `--outdir`. IGC indexes are built by the sibling pipeline [ttf-index](https://github.com/TreeTopUnder/ttf-index) and passed in; this pipeline does not build the production IGC catalog.
 
 ## What it does
 
@@ -93,10 +89,8 @@ Sparse gene tables: `gene_id`, `count`, `length`, `copy_number`, `rel_abundance`
 
 ## Quick start
 
-Until the repository lives under TreeTopUnder, run it from the current location:
-
 ```bash
-nextflow run sjoclaudi/ttf-generichness -r v0.1.2 \
+nextflow run TreeTopUnder/ttf-generichness -r v0.1.2 \
   --input samplesheet.csv \
   --outdir results \
   --host_bowtie2_index /indexes/GRCh38_noalt_as \
@@ -104,12 +98,10 @@ nextflow run sjoclaudi/ttf-generichness -r v0.1.2 \
   -profile docker
 ```
 
-Once the move is complete, the intended form is `nextflow run TreeTopUnder/ttf-generichness -r v0.1.2` with the same parameters.
-
 AWS Batch (TreeTopFlow controllers pass the worker config with `-c`; do not require `--aws_queue`):
 
 ```bash
-nextflow run sjoclaudi/ttf-generichness -r v0.1.2 \
+nextflow run TreeTopUnder/ttf-generichness -r v0.1.2 \
   -profile awsbatch \
   -c /path/to/worker/awsbatch.config \
   -work-dir s3://bucket/work \
