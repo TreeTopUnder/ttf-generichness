@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import gzip
 import json
+import math
 import random
 import sys
 from collections import Counter, defaultdict
@@ -157,6 +158,152 @@ def parse_depths(primary: int, extra: str) -> list[int]:
     return depths
 
 
+def parse_rarefaction_depths(raw: str) -> list[int]:
+    depths: list[int] = []
+    if not raw:
+        return depths
+    for token in raw.split(","):
+        token = token.strip()
+        if not token:
+            continue
+        value = int(token)
+        if value <= 0:
+            continue
+        if value not in depths:
+            depths.append(value)
+    return depths
+
+
+def incremental_richness(
+    unit_genes: dict[str, list[str]],
+    shuffled: list[str],
+    targets: list[int],
+    min_reads_per_gene: int,
+) -> dict[int, int]:
+    """Gene richness at nested prefixes of ``shuffled``.
+
+    ``targets`` must be sorted unique depths in ``1..len(shuffled)``.
+    Each alignment of a retained unit counts, matching ``counts_for_units``.
+    """
+    results: dict[int, int] = {}
+    if not targets:
+        return results
+    counts: Counter = Counter()
+    present = 0
+    target_i = 0
+    n_units = len(shuffled)
+    for i, uid in enumerate(shuffled, start=1):
+        for gene in unit_genes.get(uid, []):
+            prev = counts[gene]
+            nxt = prev + 1
+            counts[gene] = nxt
+            if prev < min_reads_per_gene <= nxt:
+                present += 1
+        while target_i < len(targets) and targets[target_i] == i:
+            results[targets[target_i]] = present
+            target_i += 1
+        if target_i >= len(targets):
+            break
+    while target_i < len(targets):
+        depth = targets[target_i]
+        results[depth] = present if depth <= n_units else present
+        target_i += 1
+    return results
+
+
+def mean_sd(values: list[float]) -> tuple[float, float]:
+    n = len(values)
+    if n == 0:
+        return 0.0, 0.0
+    mean = sum(values) / n
+    if n == 1:
+        return mean, 0.0
+    var = sum((x - mean) ** 2 for x in values) / (n - 1)
+    return mean, math.sqrt(var) if var > 0 else 0.0
+
+
+def rarefaction_rows(
+    unit_genes: dict[str, list[str]],
+    sample: str,
+    requested: list[int],
+    seed: int,
+    replicates: int,
+    min_reads_per_gene: int,
+) -> list[dict]:
+    """Long-format rarefaction points; depths above available are omitted."""
+    units = list(unit_genes.keys())
+    n_units = len(units)
+    replicates = max(1, int(replicates))
+    observed = [d for d in requested if d <= n_units]
+    targets = sorted(set(observed) | ({n_units} if n_units > 0 else set()))
+    if n_units == 0:
+        return [
+            {
+                "sample": sample,
+                "depth": 0,
+                "replicate": 1,
+                "n_genes": 0,
+                "n_genes_mean": 0.0,
+                "n_genes_sd": 0.0,
+                "is_full_depth": True,
+            }
+        ]
+
+    per_rep: dict[int, list[int]] = {d: [] for d in targets}
+    for rep in range(1, replicates + 1):
+        shuffled = downsample_units(units, seed + (rep - 1))
+        richness = incremental_richness(unit_genes, shuffled, targets, min_reads_per_gene)
+        for depth in targets:
+            per_rep[depth].append(int(richness.get(depth, 0)))
+
+    rows: list[dict] = []
+    for depth in targets:
+        values = per_rep[depth]
+        avg, sd = mean_sd([float(v) for v in values])
+        is_full = depth == n_units
+        for rep_i, n_genes in enumerate(values, start=1):
+            rows.append(
+                {
+                    "sample": sample,
+                    "depth": depth,
+                    "replicate": rep_i,
+                    "n_genes": n_genes,
+                    "n_genes_mean": avg,
+                    "n_genes_sd": sd,
+                    "is_full_depth": is_full,
+                }
+            )
+    return rows
+
+
+def write_rarefaction_tsv(path: Path, rows: list[dict]) -> None:
+    header = [
+        "sample",
+        "depth",
+        "replicate",
+        "n_genes",
+        "n_genes_mean",
+        "n_genes_sd",
+        "is_full_depth",
+    ]
+    lines = ["\t".join(header)]
+    for row in rows:
+        lines.append(
+            "\t".join(
+                [
+                    str(row["sample"]),
+                    str(row["depth"]),
+                    str(row["replicate"]),
+                    str(row["n_genes"]),
+                    f"{row['n_genes_mean']:.10g}",
+                    f"{row['n_genes_sd']:.10g}",
+                    "true" if row["is_full_depth"] else "false",
+                ]
+            )
+        )
+    path.write_text("\n".join(lines) + "\n")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sam", required=True, type=Path)
@@ -177,6 +324,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--gene-counts", type=Path, required=True)
     parser.add_argument("--stats-tsv", type=Path, required=True)
     parser.add_argument("--stats-json", type=Path, required=True)
+    parser.add_argument(
+        "--rarefaction-depths",
+        default="",
+        help="Comma-separated aligned-unit depths to probe. Depths above available are omitted.",
+    )
+    parser.add_argument("--rarefaction-seed", type=int, default=None)
+    parser.add_argument("--rarefaction-replicates", type=int, default=1)
+    parser.add_argument("--rarefaction-tsv", type=Path, default=None)
     args = parser.parse_args(argv)
 
     input_reads = args.input_reads if args.input_reads is not None else parse_int_file(args.input_reads_file)
@@ -202,6 +357,9 @@ def main(argv: list[str] | None = None) -> int:
     rows = relative_abundance(primary_counts, lengths, args.min_reads_per_gene)
     write_gene_table(args.gene_counts, rows)
 
+    full_counts = counts_for_units(unit_genes, units)
+    richness_available = richness_from_counts(full_counts, args.min_reads_per_gene)
+
     if args.count_unit == "fragment" and not args.single_end:
         post_host_units = post_host // 2 if post_host else 0
     else:
@@ -223,6 +381,7 @@ def main(argv: list[str] | None = None) -> int:
         "richness": richness,
         "n_genes_present": richness.get(str(args.downsample_depth), 0),
         "n_units_available": n_units,
+        "richness_available": richness_available,
     }
     args.stats_json.write_text(json.dumps(stats, indent=2) + "\n")
 
@@ -248,6 +407,20 @@ def main(argv: list[str] | None = None) -> int:
         *[str(richness[str(d)]) for d in depths],
     ]
     args.stats_tsv.write_text("\t".join(header) + "\n" + "\t".join(values) + "\n")
+
+    if args.rarefaction_tsv is not None:
+        if args.rarefaction_replicates < 1:
+            raise SystemExit("--rarefaction-replicates must be >= 1")
+        raf_seed = args.seed if args.rarefaction_seed is None else args.rarefaction_seed
+        raf_rows = rarefaction_rows(
+            unit_genes,
+            args.sample,
+            parse_rarefaction_depths(args.rarefaction_depths),
+            raf_seed,
+            args.rarefaction_replicates,
+            args.min_reads_per_gene,
+        )
+        write_rarefaction_tsv(args.rarefaction_tsv, raf_rows)
     return 0
 
 

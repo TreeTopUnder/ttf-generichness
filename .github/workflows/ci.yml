@@ -104,6 +104,12 @@ jobs:
           test -f results_bt2/multiqc/multiqc_report.html
           test -f results_bt2/richness/sampleA/sampleA.gene_counts.tsv.gz
           test -f results_bt2/richness/sampleB/sampleB.gene_counts.tsv.gz
+          test -f results_bt2/richness/sampleA/sampleA.rarefaction.tsv
+          test -f results_bt2/richness/sampleB/sampleB.rarefaction.tsv
+          test -f results_bt2/rarefaction/rarefaction_curves.tsv
+          test -f results_bt2/rarefaction/rarefaction_curves.png
+          test -f results_bt2/rarefaction/rarefaction_curves.svg
+          test -f results_bt2/rarefaction/rarefaction_curves_mqc.json
           grep -q '"pipeline": "ttf-generichness"' results_bt2/manifest.json
           grep -q '"aligner": "bowtie2"' results_bt2/manifest.json
           grep -q '"host_aligner": "bowtie2"' results_bt2/manifest.json
@@ -143,6 +149,12 @@ jobs:
           test -f results_docker/multiqc/multiqc_report.html
           test -f results_docker/richness/sampleA/sampleA.gene_counts.tsv.gz
           test -f results_docker/richness/sampleB/sampleB.gene_counts.tsv.gz
+          test -f results_docker/richness/sampleA/sampleA.rarefaction.tsv
+          test -f results_docker/richness/sampleB/sampleB.rarefaction.tsv
+          test -f results_docker/rarefaction/rarefaction_curves.tsv
+          test -f results_docker/rarefaction/rarefaction_curves.png
+          test -f results_docker/rarefaction/rarefaction_curves.svg
+          test -f results_docker/rarefaction/rarefaction_curves_mqc.json
           grep -q 'sampleA' results_docker/richness/gene_richness.tsv
           grep -q 'sampleB' results_docker/richness/gene_richness.tsv
           grep -q 'richness_50' results_docker/richness/gene_richness.tsv
@@ -159,6 +171,34 @@ jobs:
           for row in rows:
               assert int(row["aligned"]) > 0, row
               assert int(row["richness_50"]) > 0, row
+          raf_path = Path("results_docker/rarefaction/rarefaction_curves.tsv")
+          raf_table = raf_path.read_text().splitlines()
+          raf_header = raf_table[0].split("\t")
+          for col in ["sample", "depth", "n_genes", "is_full_depth"]:
+              assert col in raf_header, raf_header
+          raf_rows = [dict(zip(raf_header, line.split("\t"))) for line in raf_table[1:] if line.strip()]
+          assert {row["sample"] for row in raf_rows} == {"sampleA", "sampleB"}
+          from collections import defaultdict
+          by_sample = defaultdict(list)
+          for row in raf_rows:
+              by_sample[row["sample"]].append(row)
+          for sample, pts in by_sample.items():
+              stats = json.loads(Path(f"results_docker/richness/{sample}/{sample}.sample_stats.json").read_text())
+              aligned = int(stats["aligned"])
+              depths = sorted({int(r["depth"]) for r in pts})
+              assert 1000 not in depths, (sample, depths, aligned)
+              assert all(d <= aligned for d in depths), (sample, depths, aligned)
+              series = {}
+              for r in pts:
+                  series[int(r["depth"])] = int(float(r.get("n_genes_mean") or r["n_genes"]))
+              genes = [series[d] for d in sorted(series)]
+              assert genes == sorted(genes), (sample, series)
+              full = [r for r in pts if r["is_full_depth"].lower() == "true"]
+              assert full, sample
+              assert int(full[0]["depth"]) == aligned
+              assert int(full[0]["n_genes"]) == int(stats["richness_available"])
+          png = Path("results_docker/rarefaction/rarefaction_curves.png").read_bytes()
+          assert png.startswith(b"\x89PNG")
           payload = json.loads(Path("results_docker/richness/threshold.json").read_text())
           assert payload["downsample_depth"] == 50
           assert payload["bandwidth_method"] == "scott"

@@ -15,11 +15,15 @@ process COUNT_RICHNESS {
     val extra_depths
     val seed
     val min_reads_per_gene
+    val rarefaction_depths
+    val rarefaction_seed
+    val rarefaction_replicates
 
     output:
     tuple val(meta), path("${prefix}.gene_counts.tsv.gz"), emit: gene_counts
     tuple val(meta), path("${prefix}.sample_stats.tsv")  , emit: stats_tsv
     tuple val(meta), path("${prefix}.sample_stats.json") , emit: stats_json
+    tuple val(meta), path("${prefix}.rarefaction.tsv")   , emit: rarefaction
     path "versions.yml"                                 , emit: versions
 
     when:
@@ -44,7 +48,11 @@ process COUNT_RICHNESS {
         ${se_flag} \\
         --gene-counts ${prefix}.gene_counts.tsv.gz \\
         --stats-tsv ${prefix}.sample_stats.tsv \\
-        --stats-json ${prefix}.sample_stats.json
+        --stats-json ${prefix}.sample_stats.json \\
+        --rarefaction-depths '${rarefaction_depths}' \\
+        --rarefaction-seed ${rarefaction_seed} \\
+        --rarefaction-replicates ${rarefaction_replicates} \\
+        --rarefaction-tsv ${prefix}.rarefaction.tsv
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
@@ -58,8 +66,10 @@ process COUNT_RICHNESS {
     echo -e "gene_id\\tcount\\tlength\\tcopy_number\\trel_abundance" | gzip > ${prefix}.gene_counts.tsv.gz
     echo -e "sample\\tinput_reads\\tpost_qc\\tpost_host\\taligned\\tmapped_frac\\tbelow_depth\\trichness_${downsample_depth}" > ${prefix}.sample_stats.tsv
     echo -e "${meta.id}\\t0\\t0\\t0\\t0\\t0\\ttrue\\t0" >> ${prefix}.sample_stats.tsv
-    printf '{"sample":"%s","input_reads":0,"post_qc":0,"post_host":0,"aligned":0,"mapped_frac":0,"below_depth":true,"richness":{"%s":0},"count_unit":"%s","downsample_depth":%s,"seed":%s}\\n' \\
+    printf '{"sample":"%s","input_reads":0,"post_qc":0,"post_host":0,"aligned":0,"mapped_frac":0,"below_depth":true,"richness":{"%s":0},"count_unit":"%s","downsample_depth":%s,"seed":%s,"richness_available":0}\\n' \\
         "${meta.id}" "${downsample_depth}" "${count_unit}" "${downsample_depth}" "${seed}" > ${prefix}.sample_stats.json
+    echo -e "sample\\tdepth\\treplicate\\tn_genes\\tn_genes_mean\\tn_genes_sd\\tis_full_depth" > ${prefix}.rarefaction.tsv
+    echo -e "${meta.id}\\t0\\t1\\t0\\t0\\t0\\ttrue" >> ${prefix}.rarefaction.tsv
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
