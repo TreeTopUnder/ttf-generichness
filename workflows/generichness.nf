@@ -18,6 +18,7 @@ include { COUNT_FASTQ as COUNT_FASTQ_QC } from '../modules/local/count_fastq/mai
 include { COUNT_FASTQ as COUNT_FASTQ_HOST } from '../modules/local/count_fastq/main'
 include { HOST_FILTER } from '../modules/local/host_filter/main'
 include { COUNT_RICHNESS } from '../modules/local/count_richness/main'
+include { RAREFACTION_CURVES } from '../modules/local/rarefaction_curves/main'
 include { COHORT_CUTOFF } from '../modules/local/cohort_cutoff/main'
 include { PIPELINE_MANIFEST } from '../modules/local/pipeline_manifest/main'
 include { STAGE_INDEX as STAGE_INDEX_HOST } from '../modules/local/stage_index/main'
@@ -285,9 +286,19 @@ workflow TTF_GENERICHNESS {
         params.downsample_depth,
         params.extra_depths,
         params.seed,
-        params.min_reads_per_gene
+        params.min_reads_per_gene,
+        params.rarefaction_depths,
+        params.rarefaction_seed,
+        params.rarefaction_replicates
     )
     ch_versions = ch_versions.mix(COUNT_RICHNESS.out.versions)
+
+    RAREFACTION_CURVES(
+        COUNT_RICHNESS.out.rarefaction.map { _meta, tsv -> tsv }.collect()
+    )
+    ch_versions = ch_versions.mix(RAREFACTION_CURVES.out.versions)
+    ch_multiqc  = ch_multiqc.mix(RAREFACTION_CURVES.out.mqc)
+    ch_multiqc  = ch_multiqc.mix(RAREFACTION_CURVES.out.png)
 
     COHORT_CUTOFF(
         COUNT_RICHNESS.out.stats_json.map { _meta, stats -> stats }.collect(),
@@ -342,6 +353,9 @@ workflow TTF_GENERICHNESS {
         .mix(COHORT_CUTOFF.out.png)
         .mix(COHORT_CUTOFF.out.svg)
         .mix(COUNT_RICHNESS.out.gene_counts.map { _meta, counts -> counts })
+        .mix(RAREFACTION_CURVES.out.table)
+        .mix(RAREFACTION_CURVES.out.png)
+        .mix(RAREFACTION_CURVES.out.svg)
         .mix(MULTIQC.out.report)
         .collect()
 
@@ -356,6 +370,7 @@ workflow TTF_GENERICHNESS {
     )
 
     emit:
-    richness = COHORT_CUTOFF.out.table
-    versions = ch_versions
+    richness    = COHORT_CUTOFF.out.table
+    rarefaction = RAREFACTION_CURVES.out.table
+    versions    = ch_versions
 }

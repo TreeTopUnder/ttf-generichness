@@ -9,8 +9,8 @@ authors:
 repository-code: "https://github.com/TreeTopUnder/ttf-generichness"
 url: "https://treetopunder.com"
 license: MIT
-version: "0.1.2"
-date-released: "2026-11-28"
+version: "0.2.0"
+date-released: "2026-12-05"
 keywords:
   - gene richness
   - IGC

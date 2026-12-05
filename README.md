@@ -4,11 +4,11 @@ Microbial Gene Richness (IGC) — a Nextflow DSL2 pipeline maintained by TreeTop
 
 **Research use only. Not for clinical or diagnostic use.**
 
-Version `0.1.2` reproduces the shotgun gene-richness method of Guillén, Noguera-Julian *et al.*, *Mucosal Immunology* 2019 ([doi:10.1038/s41385-018-0083-7](https://doi.org/10.1038/s41385-018-0083-7)). TreeTopFlow writes a managed `--input` samplesheet and `--outdir`. IGC indexes are built by the sibling pipeline [ttf-index](https://github.com/TreeTopUnder/ttf-index) and passed in; this pipeline does not build the production IGC catalog.
+Version `0.2.0` reproduces the shotgun gene-richness method of Guillén, Noguera-Julian *et al.*, *Mucosal Immunology* 2019 ([doi:10.1038/s41385-018-0083-7](https://doi.org/10.1038/s41385-018-0083-7)), and adds per-sample rarefaction curves at multiple aligned-unit depths. TreeTopFlow writes a managed `--input` samplesheet and `--outdir`. IGC indexes are built by the sibling pipeline [ttf-index](https://github.com/TreeTopUnder/ttf-index) and passed in; this pipeline does not build the production IGC catalog.
 
 ## What it does
 
-Paired-end (or single-end) FASTQ → FastQC → Trimmomatic → FastQC → host-read removal (Bowtie2 vs human by default; optional BWA) → mapping to IGC (Bowtie2 by default; optional BWA) → fragment downsampling → gene presence and richness → cohort Gaussian KDE LGC/HGC cutoff → MultiQC.
+Paired-end (or single-end) FASTQ → FastQC → Trimmomatic → FastQC → host-read removal (Bowtie2 vs human by default; optional BWA) → mapping to IGC (Bowtie2 by default; optional BWA) → fragment downsampling → gene presence and richness → rarefaction curves at multiple depths → cohort Gaussian KDE LGC/HGC cutoff → MultiQC.
 
 | Pipeline step | Paper Methods | Default here |
 |---|---|---|
@@ -17,6 +17,7 @@ Paired-end (or single-end) FASTQ → FastQC → Trimmomatic → FastQC → host-
 | Host removal | BWA vs human; discard reads that uniquely aligned with mapping quality higher than Q20 | `--host_aligner bowtie2` (default; platform `GRCh38_noalt_as` `.bt2`/`.bt2l`) + `samtools`; optional `--host_aligner bwa` (paper). Unique-host QNAMEs dropped as a pair. Bowtie2 MAPQ>20 is treated as unique under end-to-end defaults |
 | IGC mapping | BWA vs IGC; unique alignments with minimum quality of Q20 | `--aligner bowtie2` (default, ttf-index `.bt2l`) or `bwa` (paper-faithful); `SAMTOOLS_VIEW -F 2308 -q 20` |
 | Downsampling | 10 million aligned sequences; 1M vs 10M correlation QC | `--downsample_depth 10000000`, `--extra_depths 1000000`, one seeded permutation (`--seed 42`) |
+| Rarefaction | not in the paper (cohort used a single 10M depth) | `--rarefaction_depths` (default 100k–20M); nested prefixes of a seed-fixed shuffle; full available depth always added |
 | Gene presence | ≥1 mapped sequence; richness = distinct genes, ignoring abundance and length | `--min_reads_per_gene 1` |
 | Copy number / relative abundance | reads / gene length, then divide by the sum | sparse `*.gene_counts.tsv.gz` |
 | LGC / HGC | bimodal density; threshold = local minimum between modes (621,808 in that cohort) | Scott Gaussian KDE; `--richness_threshold` override; do not reuse 621,808 |
@@ -26,6 +27,29 @@ Paired-end (or single-end) FASTQ → FastQC → Trimmomatic → FastQC → host-
 `--count_unit fragment` (default) treats each QNAME as one unit: one draw per read pair. Both mates of a retained fragment can increment gene counts if they map to different (or the same) genes. `--count_unit read` counts each mate separately. The paper reports “sequences”; fragment mode is the TreeTopFlow default so paired-end libraries are not double-counted at the rarefaction step.
 
 Samples with fewer aligned units than `--downsample_depth` are flagged `below_depth`. They are excluded from the cutoff unless `--keep_below_depth true`.
+
+### Rarefaction curves
+
+`--rarefaction_depths` (default `100000,250000,500000,1000000,2000000,5000000,10000000,20000000`) probes gene richness at several aligned-unit depths **from the same unique IGC alignments** used for `--downsample_depth`. There is no extra mapping step.
+
+For each sample the pipeline:
+
+1. Collects aligned count units (fragments by default) after the same MAPQ / primary-alignment filters as gene richness.
+2. Draws a seeded permutation (`--rarefaction_seed`, default 42). Replicate `r` uses `rarefaction_seed + r - 1`.
+3. Takes nested prefixes of that permutation (the 100k subset is contained in the 250k subset, and so on) and counts genes with `--min_reads_per_gene`.
+4. Emits a point at every requested depth **at or below** that sample's available aligned-unit count, then always adds the full available depth (`is_full_depth=true`).
+5. **Omits** requested depths above the available count. Those points are not interpolated and are not written as `NA` rows.
+
+`--rarefaction_replicates` (default 1) repeats the shuffle. The long table then carries `n_genes` per replicate plus `n_genes_mean` / `n_genes_sd` at each depth. The PNG, SVG, and MultiQC line plot use the mean (and shade ± SD on the PNG when matplotlib is available and SD > 0).
+
+Rarefaction uses its own seed, so changing `--rarefaction_depths` or `--rarefaction_replicates` cannot change `--downsample_depth` richness or the LGC/HGC cutoff. Existing `extra_depths` columns are unchanged.
+
+#### How to read the curves
+
+- X is aligned units (fragments or reads, matching `--count_unit`); Y is detected genes.
+- A curve that is still rising at 10M is sequencing-depth limited at the paper's downsample depth; a plateau means additional fragments add few new genes.
+- Compare samples only where they share a depth (a shallow library has no 20M point).
+- LGC/HGC labels in `gene_richness.tsv` still come only from richness at `--downsample_depth`, not from the curve.
 
 ### Cutoff
 
@@ -64,10 +88,15 @@ outdir/
   alignment/<sample>/<sample>.igc.bam
   richness/<sample>/<sample>.gene_counts.tsv.gz
   richness/<sample>/<sample>.sample_stats.tsv
+  richness/<sample>/<sample>.rarefaction.tsv
   richness/gene_richness.tsv
   richness/threshold.json
   richness/gene_richness_density.png
   richness/gene_richness_density.svg
+  rarefaction/rarefaction_curves.tsv
+  rarefaction/rarefaction_curves.png
+  rarefaction/rarefaction_curves.svg
+  rarefaction/rarefaction_curves_mqc.json
   multiqc/multiqc_report.html
   manifest.json
   md5sums.txt
@@ -78,6 +107,8 @@ outdir/
 ```
 
 `gene_richness.tsv` columns: `sample`, `input_reads`, `post_qc`, `post_host`, `aligned`, `mapped_frac`, `richness_<depth>…`, `below_depth`, `class`.
+
+`rarefaction_curves.tsv` (and each `*.rarefaction.tsv`) is long-format: `sample`, `depth`, `replicate`, `n_genes`, `n_genes_mean`, `n_genes_sd`, `is_full_depth`. Depths above a sample's available aligned-unit count are omitted. `is_full_depth=true` is the all-units point and equals `richness_available` in that sample's `*.sample_stats.json`.
 
 Sparse gene tables: `gene_id`, `count`, `length`, `copy_number`, `rel_abundance`. Lengths come from the IGC `@SQ` headers (each IGC sequence is a gene).
 
@@ -90,7 +121,7 @@ Sparse gene tables: `gene_id`, `count`, `length`, `copy_number`, `rel_abundance`
 ## Quick start
 
 ```bash
-nextflow run TreeTopUnder/ttf-generichness -r v0.1.2 \
+nextflow run TreeTopUnder/ttf-generichness -r v0.2.0 \
   --input samplesheet.csv \
   --outdir results \
   --host_bowtie2_index /indexes/GRCh38_noalt_as \
@@ -101,7 +132,7 @@ nextflow run TreeTopUnder/ttf-generichness -r v0.1.2 \
 AWS Batch (TreeTopFlow controllers pass the worker config with `-c`; do not require `--aws_queue`):
 
 ```bash
-nextflow run TreeTopUnder/ttf-generichness -r v0.1.2 \
+nextflow run TreeTopUnder/ttf-generichness -r v0.2.0 \
   -profile awsbatch \
   -c /path/to/worker/awsbatch.config \
   -work-dir s3://bucket/work \
@@ -120,7 +151,7 @@ nextflow run . -profile test -stub-run --host_aligner bwa --outdir results_host_
 nextflow run . -profile test -stub-run --skip_host_removal --outdir results_nohost
 ```
 
-The test profile uses a committed synthetic mini-IGC, a mini-human FASTA, and two paired-end samples, with `downsample_depth=50` and `min_samples_for_cutoff=2`. Building those tiny indexes in the test profile is intentional.
+The test profile uses a committed synthetic mini-IGC, a mini-human FASTA, and two paired-end samples, with `downsample_depth=50`, `rarefaction_depths=10,20,50,100,1000`, and `min_samples_for_cutoff=2`. Building those tiny indexes in the test profile is intentional. `1000` is above the synthetic libraries' available depth and is omitted from each curve.
 
 ## Parameters
 
@@ -146,6 +177,9 @@ The test profile uses a committed synthetic mini-IGC, a mini-human FASTA, and tw
 | `--count_unit` | `fragment` | `fragment` or `read` |
 | `--downsample_depth` | `10000000` | Aligned units to retain |
 | `--extra_depths` | `1000000` | Extra nested depths from the same draw |
+| `--rarefaction_depths` | `100000,250000,500000,1000000,2000000,5000000,10000000,20000000` | Curve depths; above-available points omitted; full depth always added |
+| `--rarefaction_seed` | `42` | Rarefaction RNG seed (independent of `--seed`) |
+| `--rarefaction_replicates` | `1` | Independent draws per sample; mean and SD when > 1 |
 | `--seed` | `42` | Downsampling RNG seed |
 | `--keep_below_depth` | `false` | Keep under-depth samples in the cutoff |
 | `--min_reads_per_gene` | `1` | Presence threshold |

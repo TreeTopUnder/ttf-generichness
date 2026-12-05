@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## 0.2.0 - 2026-12-05
+
+- Per-sample rarefaction curves: `--rarefaction_depths` (default 100k, 250k, 500k, 1M, 2M, 5M, 10M, 20M), `--rarefaction_seed` (default 42), `--rarefaction_replicates` (default 1).
+- Subsampling reuses the unique IGC SAM already parsed for `--downsample_depth`. One seeded permutation per replicate; nested prefixes (incremental gene counts). Depths above a sample's available aligned-unit count are omitted; the full available depth is always added.
+- Outputs: `richness/<sample>/<sample>.rarefaction.tsv`, merged `rarefaction/rarefaction_curves.tsv`, PNG/SVG plot, MultiQC custom line graph. `--downsample_depth`, `--extra_depths`, `--seed`, and the LGC/HGC cutoff are unchanged.
+
 ## 0.1.2 - 2026-11-28
 
 - Drop the nf-schema plugin and `validation {}` block from `nextflow.config`. Production Nextflow 26.04.6 resolves nf-schema@2.8.0 even when the pipeline pins 2.2.1; the 2.8 API renamed `helpEnabled` / `failUnrecognisedParams`, so those keys warn and then fail with `No such variable: failUnrecognisedParams`. Box stub-runs only warn. Do not migrate to the 2.8 API — remove the plugin so a pin cannot be overridden.

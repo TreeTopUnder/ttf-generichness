@@ -30,7 +30,10 @@ def helpMessage() {
 
         Optional:
           --aligner           bowtie2 (default, ttf-index .bt2l) or bwa (paper-faithful)
-          --downsample_depth  Aligned units to retain (default 10000000)
+          --downsample_depth     Aligned units to retain (default 10000000)
+          --rarefaction_depths   Comma-separated curve depths (default 100k..20M)
+          --rarefaction_seed     Rarefaction RNG seed (default 42)
+          --rarefaction_replicates  Draws per sample (default 1)
         """.stripIndent()
     )
 }
@@ -135,6 +138,10 @@ workflow {
 
     if (!(params.count_unit.toString().trim().toLowerCase() in ['fragment', 'read'])) {
         error "Parameter --count_unit must be one of: fragment, read"
+    }
+
+    if ((params.rarefaction_replicates as int) < 1) {
+        error "Parameter --rarefaction_replicates must be >= 1"
     }
 
     ch_input = Channel

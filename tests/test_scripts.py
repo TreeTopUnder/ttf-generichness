@@ -26,6 +26,7 @@ def load_module(name: str, path: Path):
 
 CUTOFF = load_module("estimate_cutoff", BIN / "estimate_cutoff.py")
 COUNT = load_module("downsample_and_count", BIN / "downsample_and_count.py")
+PLOT = load_module("plot_rarefaction", BIN / "plot_rarefaction.py")
 
 
 class CutoffTests(unittest.TestCase):
@@ -284,6 +285,137 @@ class CountDownsampleTests(unittest.TestCase):
         self.assertEqual(payload["count_unit"], "read")
         self.assertEqual(payload["aligned"], 12)
 
+    def test_rarefaction_skips_above_available_and_matches_full_depth(self) -> None:
+        tmp = Path(tempfile.mkdtemp(prefix="ttf-gr-raf-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        sam = tmp / "hits.sam"
+        self._sam(sam)
+        stats_json = tmp / "stats.json"
+        raf = tmp / "rarefaction.tsv"
+        subprocess.check_call(
+            [
+                sys.executable,
+                str(BIN / "downsample_and_count.py"),
+                "--sam",
+                str(sam),
+                "--sample",
+                "s1",
+                "--downsample-depth",
+                "4",
+                "--extra-depths",
+                "2",
+                "--seed",
+                "42",
+                "--gene-counts",
+                str(tmp / "genes.tsv.gz"),
+                "--stats-tsv",
+                str(tmp / "stats.tsv"),
+                "--stats-json",
+                str(stats_json),
+                "--rarefaction-depths",
+                "2,4,100",
+                "--rarefaction-seed",
+                "7",
+                "--rarefaction-replicates",
+                "1",
+                "--rarefaction-tsv",
+                str(raf),
+            ]
+        )
+        payload = json.loads(stats_json.read_text())
+        self.assertEqual(payload["aligned"], 6)
+        self.assertGreater(payload["richness_available"], 0)
+        rows = []
+        for line in raf.read_text().splitlines()[1:]:
+            if line.strip():
+                rec = dict(zip(
+                    ["sample", "depth", "replicate", "n_genes", "n_genes_mean", "n_genes_sd", "is_full_depth"],
+                    line.split("\t"),
+                ))
+                rows.append(rec)
+        depths = [int(r["depth"]) for r in rows]
+        self.assertNotIn(100, depths)
+        self.assertIn(2, depths)
+        self.assertIn(4, depths)
+        self.assertIn(6, depths)
+        full = [r for r in rows if r["is_full_depth"] == "true"]
+        self.assertEqual(len(full), 1)
+        self.assertEqual(int(full[0]["depth"]), 6)
+        self.assertEqual(int(full[0]["n_genes"]), payload["richness_available"])
+        ordered = sorted((int(r["depth"]), int(r["n_genes"])) for r in rows)
+        genes = [n for _d, n in ordered]
+        self.assertEqual(genes, sorted(genes))
+
+    def test_rarefaction_does_not_change_downsample_richness(self) -> None:
+        tmp = Path(tempfile.mkdtemp(prefix="ttf-gr-raf-compat-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        without = self._run(tmp, [], seed=42)
+        sam = tmp / "hits.sam"
+        stats_json = tmp / "stats_raf.json"
+        subprocess.check_call(
+            [
+                sys.executable,
+                str(BIN / "downsample_and_count.py"),
+                "--sam",
+                str(sam),
+                "--sample",
+                "s1",
+                "--min-mapq",
+                "20",
+                "--count-unit",
+                "fragment",
+                "--downsample-depth",
+                "4",
+                "--extra-depths",
+                "2",
+                "--seed",
+                "42",
+                "--min-reads-per-gene",
+                "1",
+                "--input-reads",
+                "20",
+                "--post-qc",
+                "18",
+                "--post-host",
+                "16",
+                "--gene-counts",
+                str(tmp / "genes_raf.tsv.gz"),
+                "--stats-tsv",
+                str(tmp / "stats_raf.tsv"),
+                "--stats-json",
+                str(stats_json),
+                "--rarefaction-depths",
+                "1,2,4,8",
+                "--rarefaction-seed",
+                "99",
+                "--rarefaction-replicates",
+                "3",
+                "--rarefaction-tsv",
+                str(tmp / "rarefaction.tsv"),
+            ]
+        )
+        with_raf = json.loads(stats_json.read_text())
+        self.assertEqual(without["richness"], with_raf["richness"])
+        self.assertEqual(without["n_genes_present"], with_raf["n_genes_present"])
+        self.assertEqual(without["below_depth"], with_raf["below_depth"])
+        self.assertEqual(without["aligned"], with_raf["aligned"])
+        raf_header, *raf_rows = tmp.joinpath("rarefaction.tsv").read_text().splitlines()
+        cols = raf_header.split("\t")
+        parsed = [dict(zip(cols, line.split("\t"))) for line in raf_rows if line.strip()]
+        self.assertTrue(any(int(r["replicate"]) == 3 for r in parsed))
+        self.assertTrue(all(float(r["n_genes_sd"]) >= 0 for r in parsed))
+
+    def test_rarefaction_incremental_matches_naive_prefixes(self) -> None:
+        unit_genes = {"a": ["g1"], "b": ["g1", "g2"], "c": ["g3"], "d": ["g2"]}
+        shuffled = ["b", "a", "d", "c"]
+        targets = [1, 2, 4]
+        got = COUNT.incremental_richness(unit_genes, shuffled, targets, 1)
+        for depth in targets:
+            naive = COUNT.richness_from_counts(
+                COUNT.counts_for_units(unit_genes, shuffled[:depth]), 1
+            )
+            self.assertEqual(got[depth], naive)
+
     def test_relative_abundance_sums_to_one(self) -> None:
         tmp = Path(tempfile.mkdtemp(prefix="ttf-gr-abund-"))
         self.addCleanup(shutil.rmtree, tmp, True)
@@ -309,6 +441,61 @@ class CountDownsampleTests(unittest.TestCase):
             [sys.executable, str(BIN / "count_fastq.py"), str(fq), "--out", str(out)]
         )
         self.assertEqual(out.read_text().strip(), "2")
+
+
+class RarefactionPlotTests(unittest.TestCase):
+    def test_merge_omits_na_and_writes_outputs(self) -> None:
+        tmp = Path(tempfile.mkdtemp(prefix="ttf-gr-plot-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        a = tmp / "a.tsv"
+        b = tmp / "b.tsv"
+        a.write_text(
+            "sample\tdepth\treplicate\tn_genes\tn_genes_mean\tn_genes_sd\tis_full_depth\n"
+            "sampleA\t10\t1\t2\t2\t0\tfalse\n"
+            "sampleA\t20\t1\t4\t4\t0\ttrue\n"
+        )
+        b.write_text(
+            "sample\tdepth\treplicate\tn_genes\tn_genes_mean\tn_genes_sd\tis_full_depth\n"
+            "sampleB\t10\t1\t1\t1\t0\tfalse\n"
+            "sampleB\t20\t1\tNA\tNA\t0\tfalse\n"
+            "sampleB\t15\t1\t3\t3\t0\ttrue\n"
+        )
+        out_tsv = tmp / "rarefaction_curves.tsv"
+        out_png = tmp / "rarefaction_curves.png"
+        out_svg = tmp / "rarefaction_curves.svg"
+        out_mqc = tmp / "rarefaction_curves_mqc.json"
+        subprocess.check_call(
+            [
+                sys.executable,
+                str(BIN / "plot_rarefaction.py"),
+                "--tables",
+                str(a),
+                str(b),
+                "--out-tsv",
+                str(out_tsv),
+                "--out-png",
+                str(out_png),
+                "--out-svg",
+                str(out_svg),
+                "--out-mqc",
+                str(out_mqc),
+            ]
+        )
+        parsed = PLOT.read_tables([a, b])
+        self.assertEqual({r["sample"] for r in parsed}, {"sampleA", "sampleB"})
+        self.assertEqual(len(parsed), 4)
+        merged = out_tsv.read_text()
+        self.assertIn("sampleA", merged)
+        self.assertIn("sampleB", merged)
+        self.assertNotIn("\tNA\t", merged)
+        payload = json.loads(out_mqc.read_text())
+        self.assertEqual(payload["plot_type"], "linegraph")
+        self.assertEqual(payload["id"], "rarefaction_curves")
+        self.assertIn("sampleA", payload["data"])
+        self.assertNotIn("20", payload["data"]["sampleB"])
+        self.assertGreater(out_png.stat().st_size, 32)
+        self.assertTrue(out_png.read_bytes().startswith(b"\x89PNG"))
+        self.assertIn("<svg", out_svg.read_text())
 
 
 class SchemaTests(unittest.TestCase):
@@ -366,6 +553,9 @@ class SchemaTests(unittest.TestCase):
             "count_unit",
             "downsample_depth",
             "extra_depths",
+            "rarefaction_depths",
+            "rarefaction_seed",
+            "rarefaction_replicates",
             "seed",
             "keep_below_depth",
             "min_reads_per_gene",
@@ -378,6 +568,12 @@ class SchemaTests(unittest.TestCase):
         self.assertEqual(props["host_aligner"]["enum"], ["bowtie2", "bwa"])
         self.assertEqual(props["host_min_mapq"]["default"], 20)
         self.assertEqual(props["downsample_depth"]["default"], 10000000)
+        self.assertEqual(
+            props["rarefaction_depths"]["default"],
+            "100000,250000,500000,1000000,2000000,5000000,10000000,20000000",
+        )
+        self.assertEqual(props["rarefaction_seed"]["default"], 42)
+        self.assertEqual(props["rarefaction_replicates"]["default"], 1)
         self.assertEqual(props["count_unit"]["default"], "fragment")
         self.assertEqual(props["trim_leading"]["default"], 30)
         self.assertEqual(props["min_mapq"]["default"], 20)
@@ -389,7 +585,10 @@ class SchemaTests(unittest.TestCase):
     def test_nextflow_config_manifest_and_test_profile(self) -> None:
         config = (ROOT / "nextflow.config").read_text()
         self.assertIn("name            = 'ttf-generichness'", config)
-        self.assertIn("version         = '0.1.2'", config)
+        self.assertIn("version         = '0.2.0'", config)
+        self.assertIn("rarefaction_depths", config)
+        self.assertIn("rarefaction_seed", config)
+        self.assertIn("rarefaction_replicates", config)
         self.assertIn("aligner                    = 'bowtie2'", config)
         self.assertIn("host_aligner               = 'bowtie2'", config)
         self.assertIn("host_bowtie2_index         = null", config)
@@ -405,6 +604,7 @@ class SchemaTests(unittest.TestCase):
         test_config = (ROOT / "conf" / "test.config").read_text()
         self.assertIn("tests/fixtures/samplesheet.csv", test_config)
         self.assertIn("downsample_depth       = 50", test_config)
+        self.assertIn("rarefaction_depths     = '10,20,50,100,1000'", test_config)
         self.assertIn("aligner                = 'bowtie2'", test_config)
         self.assertIn("host_aligner           = 'bowtie2'", test_config)
         self.assertIn("BOWTIE2_BUILD_HOST", test_config)
@@ -425,11 +625,15 @@ class SchemaTests(unittest.TestCase):
         self.assertIn("Host removal defaults to Bowtie2", readme)
         self.assertIn("paper used bwa", readme.lower())
         self.assertIn("MAPQ > 20 roughly means", readme)
+        self.assertIn("rarefaction_depths", readme)
+        self.assertIn("rarefaction/rarefaction_curves.tsv", readme)
         self.assertIn("--host_aligner bwa", readme)
         self.assertIn("--aligner bwa", readme)
         workflow = (ROOT / "workflows" / "generichness.nf").read_text()
         self.assertIn("BOWTIE2_ALIGN as BOWTIE2_ALIGN_HOST", workflow)
         self.assertIn("BOWTIE2_BUILD as BOWTIE2_BUILD_HOST", workflow)
+        self.assertIn("RAREFACTION_CURVES", workflow)
+        self.assertIn("params.rarefaction_depths", workflow)
         self.assertIn("params.host_min_mapq", workflow)
         self.assertIn("resolveBowtie2Index", workflow)
         main_nf = (ROOT / "main.nf").read_text()

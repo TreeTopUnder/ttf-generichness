@@ -159,7 +159,7 @@
             "title": "Mapping, counting, and richness",
             "type": "object",
             "fa_icon": "fas fa-chart-bar",
-            "description": "Unique IGC alignments, downsampling, and LGC/HGC cutoff.",
+            "description": "Unique IGC alignments, downsampling, rarefaction curves, and LGC/HGC cutoff.",
             "properties": {
                 "min_mapq": {
                     "type": "integer",
@@ -181,6 +181,22 @@
                     "type": "string",
                     "default": "1000000",
                     "description": "Comma-separated extra depths from the same seeded draw (paper QC: 1 million vs 10 million)."
+                },
+                "rarefaction_depths": {
+                    "type": "string",
+                    "default": "100000,250000,500000,1000000,2000000,5000000,10000000,20000000",
+                    "description": "Comma-separated aligned-unit depths for per-sample rarefaction curves. Each sample is subsampled to depths at or below its available aligned units; deeper requested points are omitted (not interpolated). The full available depth is always added as a final point. Uses the same gene-presence rule as --min_reads_per_gene. Does not change --downsample_depth or the LGC/HGC cutoff."
+                },
+                "rarefaction_seed": {
+                    "type": "integer",
+                    "default": 42,
+                    "description": "RNG seed for rarefaction permutations. Replicate r uses rarefaction_seed + r - 1. Independent of --seed so changing rarefaction settings cannot alter downsample_depth richness."
+                },
+                "rarefaction_replicates": {
+                    "type": "integer",
+                    "default": 1,
+                    "minimum": 1,
+                    "description": "Independent rarefaction draws per sample. 1 (default) writes one count per depth. Values > 1 add n_genes_mean and n_genes_sd at each depth."
                 },
                 "seed": {
                     "type": "integer",
